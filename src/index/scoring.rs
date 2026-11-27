@@ -40,8 +40,11 @@ pub fn score_candidate(
         return None;
     }
 
-    let identity = (aln.matches as f32) / (aln.aligned_len as f32);
-    let coverage = (aln.aligned_len as f32) / (query.len().min(target.len()) as f32);
+    let identity = aln.identity();
+    let coverage = aln
+        .query
+        .fraction(query.len())
+        .min(aln.target.fraction(target.len()));
     if identity < min_identity || coverage < min_coverage {
         return None;
     }

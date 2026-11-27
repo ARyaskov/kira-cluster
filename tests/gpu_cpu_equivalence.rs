@@ -16,6 +16,7 @@ fn gpu_matches_cpu_when_cuda_available() {
     let cpu_tmp = base.join("cpu_tmp");
     let gpu_result = base.join("gpu_result");
     let gpu_tmp = base.join("gpu_tmp");
+    let profile_path = base.join("gpu_profile.json");
 
     let cpu = Command::new(bin())
         .args([
@@ -25,6 +26,8 @@ fn gpu_matches_cpu_when_cuda_available() {
             cpu_tmp.to_str().expect("utf8"),
             "--cascade-level",
             "sensitive",
+            "--sub-matrix",
+            "simple",
         ])
         .output()
         .expect("run cpu");
@@ -42,9 +45,13 @@ fn gpu_matches_cpu_when_cuda_available() {
             gpu_tmp.to_str().expect("utf8"),
             "--cascade-level",
             "sensitive",
+            "--sub-matrix",
+            "simple",
             "--gpu",
             "--gpu-backend",
             "cuda",
+            "--profile-json",
+            profile_path.to_str().unwrap(),
         ])
         .output()
         .expect("run gpu");
@@ -59,6 +66,12 @@ fn gpu_matches_cpu_when_cuda_available() {
         return;
     }
 
+    let profile: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(profile_path).unwrap()).unwrap();
+    assert!(
+        profile["gpu_pairs_screened"].as_u64().unwrap() > 0,
+        "expected CUDA work, stderr: {stderr}"
+    );
     for name in ["clusters.tsv", "rep_seqs.fasta"] {
         let a = std::fs::read(cpu_result.join(name)).expect("read cpu");
         let b = std::fs::read(gpu_result.join(name)).expect("read gpu");

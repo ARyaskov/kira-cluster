@@ -31,56 +31,45 @@ pub fn ungapped_filter(
         return false;
     }
 
-    let allowed = ((overlap as f32) * (1.0 - min_identity)).floor().max(0.0) as u32;
+    let allowed = ((1.0 - f64::from(min_identity)) * overlap as f64).ceil() as u32;
+    let a = &a[..overlap];
+    let b = &b[..overlap];
     let mismatches = match backend {
-        SimdBackend::Avx2 => hamming_count_avx2(&a[..overlap], &b[..overlap], u32::MAX),
-        SimdBackend::Neon => hamming_count_neon(&a[..overlap], &b[..overlap], u32::MAX),
-        SimdBackend::Scalar => hamming_count_scalar(&a[..overlap], &b[..overlap], u32::MAX),
+        SimdBackend::Avx2 => hamming_count_avx2(a, b, allowed),
+        SimdBackend::Neon => hamming_count_neon(a, b, allowed),
+        SimdBackend::Scalar => hamming_count_scalar(a, b, allowed),
     };
 
-    if mismatches > allowed {
-        return false;
-    }
-
-    let matches = overlap as u32 - mismatches;
-    let identity = (matches as f32) / (overlap as f32);
-    identity >= min_identity
+    ((overlap as u32 - mismatches) as f32) / (overlap as f32) >= min_identity
 }
 
-/// MMseqs2-style coverage decision. `q` is the query (the sequence being
-/// assigned / searched), `t` is the target (the cluster representative / DB hit).
-///
-/// - mode 0: bidirectional — alignment must cover `min_cov` of BOTH query and
-///   target (equivalently `aligned_len / max(q, t) >= min_cov`).
-/// - mode 1: coverage of target (`aligned_len / t`).
-/// - mode 2: coverage of query (`aligned_len / q`).
-/// - mode 3: target length is at least `min_cov` of the query length (a pure
-///   length-ratio gate; the alignment length is ignored).
+/// In clustering the representative is the query and the member is the target.
 pub fn coverage_satisfied(
-    aligned_len: u32,
+    query_coverage: f32,
+    target_coverage: f32,
     qlen: usize,
     tlen: usize,
     min_cov: f32,
     cov_mode: u8,
 ) -> bool {
-    let a = aligned_len as f32;
-    let q = qlen.max(1) as f32;
-    let t = tlen.max(1) as f32;
     match cov_mode {
-        1 => a / t >= min_cov,
-        2 => a / q >= min_cov,
-        3 => t / q >= min_cov,
-        _ => a / q >= min_cov && a / t >= min_cov,
+        1 => target_coverage >= min_cov,
+        2 => query_coverage >= min_cov,
+        3 => tlen as f32 / qlen.max(1) as f32 >= min_cov,
+        _ => query_coverage >= min_cov && target_coverage >= min_cov,
     }
 }
 
-/// Length-only necessary condition for [`coverage_satisfied`]: the best possible
-/// coverage is achieved when the alignment spans the entire shorter sequence
-/// (`aligned_len <= min(q, t)`). If even that cannot reach `min_cov`, the pair
-/// can be rejected before alignment without losing any true positive.
 pub fn coverage_prefilter(qlen: usize, tlen: usize, min_cov: f32, cov_mode: u8) -> bool {
-    let best = qlen.min(tlen) as u32;
-    coverage_satisfied(best, qlen, tlen, min_cov, cov_mode)
+    let overlap = qlen.min(tlen) as f32;
+    coverage_satisfied(
+        overlap / qlen.max(1) as f32,
+        overlap / tlen.max(1) as f32,
+        qlen,
+        tlen,
+        min_cov,
+        cov_mode,
+    )
 }
 
 fn hamming_count_scalar(a: &[u8], b: &[u8], max_mismatches: u32) -> u32 {

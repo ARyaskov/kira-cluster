@@ -121,6 +121,8 @@ KIRA_CLUSTER_BIN=target/release/kira-cluster \
   that also catches indel-containing homologs.
 - `--cov-mode {0,1,2,3}` selects the MMseqs2-style coverage definition:
   `0` bidirectional (default), `1` target, `2` query, `3` target/query length ratio.
+  In clustering the query is the representative and the target is the member.
+  Coverage uses the aligned span on each input, and `-c` is an alias for `--cov`.
 
 ## Index upgrades
 
@@ -134,7 +136,8 @@ from their sequence databases. The sequence database format is unchanged.
 - `--seed-policy syncmer` is not implemented and emits `UNIMPLEMENTED_FLAG`.
 - GPU (`--gpu --gpu-backend cuda`) is feature-gated (`--features cuda`) and falls
   back to CPU with a deterministic `KW2001 GPU_BACKEND_UNAVAILABLE_FALLBACK`
-  warning when unavailable.
+  warning when unavailable. CUDA screens flat-matrix pairs by score and the CPU
+  computes the final alignment. BLOSUM62 uses the CPU.
 - `roaring` hot-posting storage is feature-gated (`--features roaring`).
 - The index/search path uses exact k-mers (the reduced alphabet applies to
   clustering only).

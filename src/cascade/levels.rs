@@ -40,7 +40,7 @@ pub fn thresholds_for(
     // necessary condition), so there is no separate loosened prefilter coverage.
     match level {
         CascadeLevel::Fast => CascadeThresholds {
-            prefilter_identity: (min_identity - loose).clamp(0.0, 1.0),
+            prefilter_identity: min_identity,
             final_identity: min_identity,
             final_coverage: min_coverage,
             run_gapped: false,
@@ -60,7 +60,7 @@ pub fn thresholds_for(
         CascadeLevel::Ultra => CascadeThresholds {
             prefilter_identity: (min_identity - (0.40 + loose)).clamp(0.0, 1.0),
             final_identity: min_identity,
-            final_coverage: (min_coverage * 0.9).clamp(0.0, 1.0),
+            final_coverage: min_coverage,
             run_gapped: true,
         },
     }

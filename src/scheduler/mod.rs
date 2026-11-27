@@ -3,10 +3,8 @@ use rayon::prelude::*;
 use crate::alignment::AlignmentResult;
 use crate::alignment::banded::smith_waterman_gotoh_banded_tb;
 use crate::alignment::farrar::sw_score;
-use crate::cascade::CascadeThresholds;
-use crate::cluster::filter::{
-    coverage_prefilter, coverage_satisfied, hamming_filter, ungapped_filter,
-};
+use crate::cascade::{CascadeLevel, CascadeThresholds};
+use crate::cluster::filter::{coverage_prefilter, coverage_satisfied, ungapped_filter};
 use crate::cluster::{ClusterConfig, SeqDb};
 use crate::gpu::{GpuConfig, align_pairs_on_gpu};
 use crate::scheduler::batch::build_batches;
@@ -25,6 +23,7 @@ pub struct EvalStats {
     pub hamming_rejected: u64,
     pub ungapped_rejected: u64,
     pub gapped_rejected: u64,
+    pub gpu_pairs_screened: u64,
 }
 
 /// Candidate lists at least this long use the rayon pool for the prefilter
@@ -36,11 +35,6 @@ const PAR_PREFILTER_THRESHOLD: usize = 512;
 /// above this (very long sequences) are skipped rather than merged, bounding
 /// worst-case per-pair work. 16M cells covers proteins up to ~4000 residues.
 const MAX_DP_CELLS: u64 = 16_000_000;
-
-/// Fraction of `min_identity * min_len` used as the Farrar score pre-screen
-/// floor. Deliberately conservative so the screen never rejects a pair the full
-/// alignment would accept (verified against the no-screen result on UniRef50).
-const SCORE_FLOOR_FACTOR: f32 = 1.0;
 
 #[derive(Clone, Copy)]
 enum Screen {
@@ -64,31 +58,24 @@ pub fn evaluate_candidates(
         ..EvalStats::default()
     };
 
-    // Stage 1: prefilter every candidate (hamming + coverage + ungapped
-    // identity). The candidate (query) is `seq`; the representative (target) is
-    // `rep`. Coverage is handled here via cov_mode, so ungapped_filter is asked
-    // for identity only (min_coverage = 0).
     let screen = |&sid: &u32| -> Screen {
         let seq = db.seq(sid);
-        let qlen = seq.len();
-        let tlen = rep.len();
-        let overlap = qlen.min(tlen) as f32;
-        let allowed = ((1.0 - thresholds.prefilter_identity) * overlap)
-            .floor()
-            .max(0.0) as u32;
-        if !hamming_filter(rep, seq, allowed, cfg.backend) {
+        // A gapped alignment can independently span both inputs, even with
+        // unequal lengths. Only the length-ratio mode has a length-only gate.
+        if (!thresholds.run_gapped || cfg.cov_mode == 3)
+            && !coverage_prefilter(
+                rep.len(),
+                seq.len(),
+                thresholds.final_coverage,
+                cfg.cov_mode,
+            )
+        {
+            return Screen::UngappedReject;
+        }
+        if matches!(cfg.cascade_level, CascadeLevel::Fast | CascadeLevel::Medium)
+            && !ungapped_filter(rep, seq, thresholds.prefilter_identity, 0.0, cfg.backend)
+        {
             return Screen::HammingReject;
-        }
-        // Gate on the FINAL coverage, not the loosened prefilter coverage:
-        // alignment can never raise coverage above the length-ratio ceiling
-        // (aligned_len <= min(q, t)), so a pair that cannot reach final_coverage
-        // by length alone can never pass the final gate. Pruning it here avoids
-        // a wasted (and potentially huge) gapped alignment with zero recall loss.
-        if !coverage_prefilter(qlen, tlen, thresholds.final_coverage, cfg.cov_mode) {
-            return Screen::UngappedReject;
-        }
-        if !ungapped_filter(rep, seq, thresholds.prefilter_identity, 0.0, cfg.backend) {
-            return Screen::UngappedReject;
         }
         if thresholds.run_gapped {
             Screen::NeedsGapped
@@ -134,7 +121,8 @@ pub fn evaluate_candidates(
     }
 
     let gapped_t0 = std::time::Instant::now();
-    let gapped_results = run_gapped_stage(db, cfg, &gapped_pairs, pool);
+    let (gapped_results, gpu_pairs_screened) = run_gapped_stage(db, cfg, &gapped_pairs, pool);
+    stats.gpu_pairs_screened = gpu_pairs_screened;
     if let Some(p) = &cfg.profiler {
         p.add_stage_time("filter_gapped", gapped_t0.elapsed().as_nanos());
     }
@@ -146,11 +134,12 @@ pub fn evaluate_candidates(
             continue;
         }
         let seq = db.seq(candidates[decision_idx]);
-        let identity = (aln.matches as f32) / (aln.aligned_len as f32);
+        let identity = aln.identity();
         let coverage_ok = coverage_satisfied(
-            aln.aligned_len,
-            seq.len(),
+            aln.query.fraction(rep.len()),
+            aln.target.fraction(seq.len()),
             rep.len(),
+            seq.len(),
             thresholds.final_coverage,
             cfg.cov_mode,
         );
@@ -169,45 +158,39 @@ fn run_gapped_stage(
     cfg: &ClusterConfig,
     pairs: &[(u32, u32)],
     pool: Option<&rayon::ThreadPool>,
-) -> Vec<AlignmentResult> {
-    if cfg.use_gpu {
+) -> (Vec<AlignmentResult>, u64) {
+    let mut gpu_scores = None;
+    // The CUDA kernel accepts flat scores and has fixed sequence buffers.
+    // Its full DP score can rule out positive alignments inside a CPU band.
+    if cfg.use_gpu
+        && !cfg.scoring.use_matrix
+        && pairs.iter().all(|&(a, b)| {
+            (1..=2048).contains(&db.seq_len(a)) && (1..=1023).contains(&db.seq_len(b))
+        })
+    {
         let gpu_cfg = GpuConfig {
             backend: cfg.gpu_backend,
             batch_size: cfg.batch_size,
             gpu_memory_limit: cfg.gpu_memory_limit,
         };
-        if let Ok(results) = align_pairs_on_gpu(db, pairs, &cfg.scoring, gpu_cfg) {
-            return results;
+        match align_pairs_on_gpu(db, pairs, &cfg.scoring, gpu_cfg) {
+            Ok(results) => gpu_scores = Some(results),
+            Err(err) => eprintln!("WARN KW2001 GPU_EXECUTION_FALLBACK {err}"),
         }
     }
 
-    let align_pair = |a: u32, b: u32| -> AlignmentResult {
+    let align_pair = |(idx, &(a, b)): (usize, &(u32, u32))| -> AlignmentResult {
         let sa = db.seq(a);
         let sb = db.seq(b);
-        // Skip pathologically large pairs (this data set has a 49k-residue
-        // protein): even a banded alignment over such a pair is wasteful, and a
-        // pair with such mismatched length cannot pass the coverage gate anyway.
-        // Counted as a gapped rejection (not merged).
         if (sa.len() as u64).saturating_mul(sb.len() as u64) > MAX_DP_CELLS {
-            return AlignmentResult {
-                score: 0,
-                aligned_len: 0,
-                matches: 0,
-            };
+            return AlignmentResult::default();
         }
-        // Fast vectorized score pre-screen (Farrar): a pair whose full optimal
-        // score is far below what an identity>=min_id, coverage>=cov alignment
-        // needs cannot pass, so skip the (more expensive) traceback DP. The full
-        // SW score is an upper bound on the banded score, so this never drops a
-        // pair the banded DP would have accepted on score grounds.
-        let min_len = sa.len().min(sb.len());
-        let score_floor = (min_len as f32 * cfg.min_identity * SCORE_FLOOR_FACTOR) as i32;
-        if sw_score(sa, sb, &cfg.scoring, cfg.backend) < score_floor {
-            return AlignmentResult {
-                score: 0,
-                aligned_len: 0,
-                matches: 0,
-            };
+        let optimal_score = match &gpu_scores {
+            Some(results) => results[idx].score,
+            None => sw_score(sa, sb, &cfg.scoring, cfg.backend),
+        };
+        if optimal_score <= 0 {
+            return AlignmentResult::default();
         }
 
         // Banded row-DP with traceback for exact matches/aligned_len.
@@ -215,10 +198,11 @@ fn run_gapped_stage(
         smith_waterman_gotoh_banded_tb(sa, sb, &cfg.scoring, half_band)
     };
 
-    match pool {
-        Some(p) => p.install(|| pairs.par_iter().map(|&(a, b)| align_pair(a, b)).collect()),
-        None => pairs.iter().map(|&(a, b)| align_pair(a, b)).collect(),
-    }
+    let results = match pool {
+        Some(p) => p.install(|| pairs.par_iter().enumerate().map(align_pair).collect()),
+        None => pairs.iter().enumerate().map(align_pair).collect(),
+    };
+    (results, gpu_scores.map_or(0, |scores| scores.len() as u64))
 }
 
 /// Half-width of the alignment band around the start→end diagonal. The band

@@ -12,11 +12,32 @@ pub mod scoring;
 
 pub type SeqId = u32;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Zero-based half-open coordinates in an input sequence.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct AlignmentSpan {
+    pub start: u32,
+    pub end: u32,
+}
+
+impl AlignmentSpan {
+    pub fn fraction(self, input_len: usize) -> f32 {
+        (self.end - self.start) as f32 / input_len.max(1) as f32
+    }
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct AlignmentResult {
     pub score: i32,
     pub aligned_len: u32,
     pub matches: u32,
+    pub query: AlignmentSpan,
+    pub target: AlignmentSpan,
+}
+
+impl AlignmentResult {
+    pub fn identity(self) -> f32 {
+        self.matches as f32 / self.aligned_len.max(1) as f32
+    }
 }
 
 pub fn smith_waterman_gotoh(

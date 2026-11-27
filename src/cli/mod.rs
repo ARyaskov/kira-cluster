@@ -416,6 +416,14 @@ pub fn run() -> Result<()> {
             };
 
             let meta = load_meta(&query_db)?;
+            let scoring = resolve_scoring(&args.opts, &meta.dbtype);
+            if use_gpu && scoring.use_matrix && is_backend_available(gpu_backend) {
+                emit_warnings(
+                    log_cfg,
+                    &["GPU_SCORING_UNSUPPORTED_FALLBACK blosum62".to_owned()],
+                    args.opts.strict,
+                )?;
+            }
             let profiler = if args.opts.profile || args.opts.profile_json.is_some() {
                 Some(Arc::new(Profiler::new(true)))
             } else {
@@ -448,7 +456,7 @@ pub fn run() -> Result<()> {
                     .round() as usize,
                     cascade_level: resolve_cascade_level(&args.opts),
                     sensitivity: args.opts.sensitivity.unwrap_or(1.0),
-                    scoring: resolve_scoring(&args.opts, &meta.dbtype),
+                    scoring,
                     use_gpu: use_gpu && is_backend_available(gpu_backend),
                     gpu_backend,
                     batch_size: args.opts.batch_size.unwrap_or(1024),

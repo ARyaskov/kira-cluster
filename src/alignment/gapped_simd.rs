@@ -1,7 +1,7 @@
-use crate::alignment::AlignmentResult;
 #[cfg(feature = "verify-simd")]
 use crate::alignment::gapped_scalar::smith_waterman_gotoh_scalar;
 use crate::alignment::scoring::ScoringParams;
+use crate::alignment::{AlignmentResult, AlignmentSpan};
 
 const NEG_INF: i32 = i32::MIN / 4;
 const MAX_LANES: usize = 8;
@@ -11,6 +11,8 @@ struct Cell {
     score: i32,
     aligned_len: u32,
     matches: u32,
+    query_start: u32,
+    target_start: u32,
 }
 
 impl Cell {
@@ -18,12 +20,16 @@ impl Cell {
         score: 0,
         aligned_len: 0,
         matches: 0,
+        query_start: 0,
+        target_start: 0,
     };
 
     const NEG: Self = Self {
         score: NEG_INF,
         aligned_len: 0,
         matches: 0,
+        query_start: 0,
+        target_start: 0,
     };
 }
 
@@ -159,11 +165,7 @@ fn smith_waterman_gotoh_antidiagonal(
     backend: ScoreKernelBackend,
 ) -> AlignmentResult {
     if a.is_empty() || b.is_empty() {
-        return AlignmentResult {
-            score: 0,
-            aligned_len: 0,
-            matches: 0,
-        };
+        return AlignmentResult::default();
     }
 
     let m = a.len();
@@ -175,6 +177,7 @@ fn smith_waterman_gotoh_antidiagonal(
     let mut prev2 = Diagonal::empty(0);
     let mut prev1 = Diagonal::empty(1);
     let mut best = Cell::ZERO;
+    let mut best_end = (0u32, 0u32);
 
     for sum in 2..=m + n {
         let Some((start_i, end_i)) = diagonal_bounds(sum, m, n) else {
@@ -225,7 +228,15 @@ fn smith_waterman_gotoh_antidiagonal(
                 let idx = base + lane;
                 let is_match = inputs.a[lane] == inputs.b[lane];
 
-                let diag = add_score(diag_cells[lane], scores.sub[lane], is_match);
+                let i = start_i + idx;
+                let j = sum - i;
+                let diag = add_score(
+                    diag_cells[lane],
+                    scores.sub[lane],
+                    is_match,
+                    i as u32,
+                    j as u32,
+                );
 
                 let mut e = pick_better(
                     add_gap(left_h_cells[lane], go_ge),
@@ -249,7 +260,13 @@ fn smith_waterman_gotoh_antidiagonal(
                 curr.e[idx] = e;
                 curr.f[idx] = f;
                 curr.h[idx] = h;
-                best = pick_better(best, h);
+                let end = (i as u32, j as u32);
+                if h.score > 0
+                    && (rank(h), std::cmp::Reverse(end)) > (rank(best), std::cmp::Reverse(best_end))
+                {
+                    best = h;
+                    best_end = end;
+                }
             }
 
             base += chunk_len;
@@ -263,6 +280,14 @@ fn smith_waterman_gotoh_antidiagonal(
         score: best.score,
         aligned_len: best.aligned_len,
         matches: best.matches,
+        query: AlignmentSpan {
+            start: best.query_start,
+            end: best_end.0,
+        },
+        target: AlignmentSpan {
+            start: best.target_start,
+            end: best_end.1,
+        },
     };
 
     #[cfg(feature = "verify-simd")]
@@ -482,7 +507,7 @@ fn score_chunk_neon(
     score_chunk_scalar(lanes, inputs, scoring, go_ge, ge)
 }
 
-fn add_score(src: Cell, score: i32, is_match: bool) -> Cell {
+fn add_score(src: Cell, score: i32, is_match: bool, i: u32, j: u32) -> Cell {
     if src.score <= NEG_INF / 2 {
         return Cell::NEG;
     }
@@ -490,6 +515,16 @@ fn add_score(src: Cell, score: i32, is_match: bool) -> Cell {
         score: src.score + score,
         aligned_len: src.aligned_len + 1,
         matches: src.matches + u32::from(is_match),
+        query_start: if src.score == 0 {
+            i - 1
+        } else {
+            src.query_start
+        },
+        target_start: if src.score == 0 {
+            j - 1
+        } else {
+            src.target_start
+        },
     }
 }
 
@@ -500,7 +535,7 @@ fn add_gap(src: Cell, gap_score: i32) -> Cell {
     Cell {
         score: src.score + gap_score,
         aligned_len: src.aligned_len + 1,
-        matches: src.matches,
+        ..src
     }
 }
 
@@ -514,20 +549,13 @@ fn pick_best_local(a: Cell, b: Cell, c: Cell) -> Cell {
 }
 
 fn pick_better(a: Cell, b: Cell) -> Cell {
-    if b.score > a.score {
-        return b;
-    }
-    if b.score < a.score {
-        return a;
-    }
-    if b.matches > a.matches {
-        return b;
-    }
-    if b.matches < a.matches {
-        return a;
-    }
-    if b.aligned_len < a.aligned_len {
-        return b;
-    }
-    a
+    if rank(b) > rank(a) { b } else { a }
+}
+
+fn rank(cell: Cell) -> (i32, u32, std::cmp::Reverse<u32>) {
+    (
+        cell.score,
+        cell.matches,
+        std::cmp::Reverse(cell.aligned_len),
+    )
 }

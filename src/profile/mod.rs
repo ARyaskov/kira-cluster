@@ -20,6 +20,7 @@ pub struct WorkCounters {
     pub hamming_rejected: u64,
     pub ungapped_rejected: u64,
     pub gapped_rejected: u64,
+    pub gpu_pairs_screened: u64,
     pub assigned_pairs: u64,
 }
 
@@ -33,6 +34,7 @@ impl WorkCounters {
         self.hamming_rejected += rhs.hamming_rejected;
         self.ungapped_rejected += rhs.ungapped_rejected;
         self.gapped_rejected += rhs.gapped_rejected;
+        self.gpu_pairs_screened += rhs.gpu_pairs_screened;
         self.assigned_pairs += rhs.assigned_pairs;
     }
 }
@@ -159,6 +161,7 @@ impl Profiler {
             hamming_rejected: c.hamming_rejected,
             ungapped_rejected: c.ungapped_rejected,
             gapped_rejected: c.gapped_rejected,
+            gpu_pairs_screened: c.gpu_pairs_screened,
             assigned_pairs: c.assigned_pairs,
             reject_rates: RejectRates {
                 hamming: ratio(c.hamming_rejected, c.candidate_pairs_evaluated),
@@ -206,6 +209,7 @@ pub struct ProfileReport {
     pub hamming_rejected: u64,
     pub ungapped_rejected: u64,
     pub gapped_rejected: u64,
+    pub gpu_pairs_screened: u64,
     pub assigned_pairs: u64,
     pub reject_rates: RejectRates,
     pub stage_timings_ns: BTreeMap<String, u128>,

@@ -90,6 +90,7 @@ pub fn align_pairs_cuda(
             score: r.score,
             aligned_len: r.aligned_len,
             matches: r.matches,
+            ..AlignmentResult::default()
         })
         .collect())
 }

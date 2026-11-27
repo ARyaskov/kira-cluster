@@ -87,9 +87,9 @@ pub struct CommonOpts {
     pub tmp_dir_opt: Option<PathBuf>,
     #[arg(long)]
     pub min_seq_id: Option<f32>,
-    #[arg(short = 'c', long)]
-    pub cov_mode: Option<u8>,
     #[arg(long)]
+    pub cov_mode: Option<u8>,
+    #[arg(short = 'c', long)]
     pub cov: Option<f32>,
     #[arg(long, alias = "k-mer-per-seq")]
     pub kmer_per_seq: Option<u32>,

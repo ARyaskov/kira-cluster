@@ -8,8 +8,8 @@
 //! aligned_len, matches }` through the recurrence, and the score-only forward is
 //! the part a striped-SIMD (Farrar) kernel would later replace.
 
-use crate::alignment::AlignmentResult;
 use crate::alignment::scoring::ScoringParams;
+use crate::alignment::{AlignmentResult, AlignmentSpan};
 
 const NEG_INF: i32 = i32::MIN / 4;
 
@@ -34,7 +34,7 @@ pub fn smith_waterman_gotoh_banded_tb(
     half_band: usize,
 ) -> AlignmentResult {
     if a.is_empty() || b.is_empty() {
-        return zero();
+        return AlignmentResult::default();
     }
 
     let m = a.len();
@@ -51,7 +51,7 @@ pub fn smith_waterman_gotoh_banded_tb(
 
     let dir_cells = match m.checked_mul(band_span) {
         Some(c) if c <= MAX_DIR_CELLS => c,
-        _ => return zero(),
+        _ => return AlignmentResult::default(),
     };
     let mut dir = vec![0u8; dir_cells];
 
@@ -156,7 +156,7 @@ pub fn smith_waterman_gotoh_banded_tb(
     }
 
     if best_score <= 0 {
-        return zero();
+        return AlignmentResult::default();
     }
 
     // Traceback for matches / aligned_len.
@@ -214,6 +214,14 @@ pub fn smith_waterman_gotoh_banded_tb(
         score: best_score,
         aligned_len,
         matches,
+        query: AlignmentSpan {
+            start: i as u32,
+            end: best_i as u32,
+        },
+        target: AlignmentSpan {
+            start: j as u32,
+            end: best_j as u32,
+        },
     }
 }
 
@@ -221,14 +229,6 @@ enum State {
     H,
     E,
     F,
-}
-
-fn zero() -> AlignmentResult {
-    AlignmentResult {
-        score: 0,
-        aligned_len: 0,
-        matches: 0,
-    }
 }
 
 #[cfg(test)]
@@ -313,5 +313,20 @@ mod tests {
         b.extend_from_slice(&a);
         let r = smith_waterman_gotoh_banded_tb(&a, &b, &s, 16);
         assert!(r.matches >= 78, "{r:?}");
+    }
+    #[test]
+    fn indel_coverage_uses_each_input_span() {
+        let score = ScoringParams::protein_blosum62();
+        let query = b"VWINQLMGACSFCEAPSVWQT";
+        let target = b"VWINQLMGACPPSFCEAPSVWQT";
+        let result = smith_waterman_gotoh_banded_tb(query, target, &score, 24);
+        assert_eq!(result.matches as usize, query.len());
+        assert_eq!(result.aligned_len as usize, target.len());
+        assert_eq!(result.query.start, 0);
+        assert_eq!(result.query.end as usize, query.len());
+        assert_eq!(result.target.start, 0);
+        assert_eq!(result.target.end as usize, target.len());
+        assert_eq!(result.query.fraction(query.len()), 1.0);
+        assert_eq!(result.target.fraction(target.len()), 1.0);
     }
 }

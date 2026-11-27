@@ -78,6 +78,7 @@ pub fn cluster(db: &SeqDb, cfg: &ClusterConfig, k: usize) -> Result<ClusterResul
         counters.hamming_rejected += eval_stats.hamming_rejected;
         counters.ungapped_rejected += eval_stats.ungapped_rejected;
         counters.gapped_rejected += eval_stats.gapped_rejected;
+        counters.gpu_pairs_screened += eval_stats.gpu_pairs_screened;
 
         for decision in passes {
             let sid = decision.seq_id;
