@@ -1,8 +1,9 @@
-use std::fs;
+use std::fs::{self, File};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use crate::error::{AppError, ErrorKind, Result};
-use crate::io::atomic::{lock_writer, write_atomic};
+use crate::io::atomic::lock_writer;
 
 pub(crate) const CURRENT: &str = "CURRENT";
 
@@ -58,8 +59,16 @@ pub(crate) fn publish<T>(
         if !target.try_exists()? && !staging.try_exists()? {
             fs::create_dir(&staging)?;
             let outcome = prepare(&staging).and_then(|result| {
+                for entry in fs::read_dir(&staging)? {
+                    File::options()
+                        .write(true)
+                        .open(entry?.path())?
+                        .sync_all()?;
+                }
+                sync_directory(&staging)?;
                 fs::rename(&staging, &target)?;
-                write_atomic(&root.join(CURRENT), name.as_bytes())?;
+                sync_directory(root)?;
+                publish_current(root, &name)?;
                 Ok((result, name))
             });
             if outcome.is_err() && staging.exists() {
@@ -68,6 +77,27 @@ pub(crate) fn publish<T>(
             return outcome;
         }
     }
+}
+
+#[cfg(unix)]
+fn sync_directory(path: &Path) -> Result<()> {
+    File::open(path)?.sync_all()?;
+    Ok(())
+}
+
+#[cfg(not(unix))]
+fn sync_directory(_path: &Path) -> Result<()> {
+    Ok(())
+}
+
+fn publish_current(root: &Path, name: &str) -> Result<()> {
+    let staged_pointer = root.join("CURRENT.tmp");
+    let mut pointer = File::create(&staged_pointer)?;
+    pointer.write_all(name.as_bytes())?;
+    pointer.sync_all()?;
+    drop(pointer);
+    fs::rename(staged_pointer, root.join(CURRENT))?;
+    sync_directory(root)
 }
 
 #[cfg(test)]
@@ -87,6 +117,26 @@ mod tests {
         assert!(err.is_err());
         assert_eq!(current(&root).unwrap().as_deref(), Some(old.as_str()));
         assert_eq!(fs::read(root.join(old).join("first")).unwrap(), b"original");
+        // Fail after promoting the new directory but before replacing CURRENT.
+        let blocked_pointer = root.join("CURRENT.tmp");
+        fs::create_dir(&blocked_pointer).unwrap();
+        assert!(publish(&root, |dir| Ok(fs::write(dir.join("first"), b"orphaned")?)).is_err());
+        assert_eq!(
+            current(&root).unwrap().as_deref(),
+            Some("generation-0000000000000001")
+        );
+        assert_eq!(
+            fs::read(root.join("generation-0000000000000002/first")).unwrap(),
+            b"orphaned"
+        );
+        fs::remove_dir(blocked_pointer).unwrap();
+        let (_, generation) =
+            publish(&root, |dir| Ok(fs::write(dir.join("first"), b"retried")?)).unwrap();
+        assert_eq!(generation, "generation-0000000000000003");
+        assert_eq!(
+            fs::read(root.join(generation).join("first")).unwrap(),
+            b"retried"
+        );
         fs::remove_dir_all(root).unwrap();
     }
 }
