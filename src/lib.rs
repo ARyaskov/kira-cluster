@@ -8,6 +8,7 @@ pub mod db;
 pub mod error;
 pub mod gpu;
 pub mod index;
+pub mod interop;
 mod io;
 pub mod profile;
 mod scheduler;

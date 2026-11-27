@@ -67,7 +67,8 @@ cargo run -- build-index target/tmp/db target/tmp/index --k 5 --m 8
 cargo run -- tune-index target/tmp/index --pgm-epsilon 64 --seed-policy fixed-k
 cargo run -- search-index target/tmp/index tests/data/index_query.fasta target/tmp/hits.tsv --k 5 --m 8 --top-k 10 --prune-df-quantile 0.9 --max-seeds-per-query 128
 cargo run -- update-index target/tmp/index target/tmp/db2 --k 5 --m 8
-cargo bench --bench tool_compare -- tests/data/cluster_small.fasta target/bench-tools
+cargo build --release
+cargo bench --bench tool_compare
 ```
 
 ## UniRef50 Trial
@@ -105,7 +106,7 @@ For quicker comparisons, create a representative FASTA subset first and run:
 
 ```bash
 KIRA_CLUSTER_BIN=target/release/kira-cluster \
-  cargo bench --bench tool_compare -- data/uniref50_sample.fasta target/bench-uniref50-sample
+  cargo bench --bench tool_compare -- protein data/uniref50_sample.fasta labels.tsv target/bench-uniref50-sample
 ```
 
 ## Sensitivity defaults
@@ -175,4 +176,13 @@ from their sequence databases. The sequence database format is unchanged.
 ## Notes
 
 - If GPU is requested but unavailable, deterministic warning `KW2001 GPU_BACKEND_UNAVAILABLE_FALLBACK cuda` is emitted and CPU fallback is used.
-- `benches/tool_compare.rs` runs optional MMseqs2/CD-HIT/VSEARCH comparisons when those tools are on `PATH`.
+- `tool_compare` checks cluster membership against labeled protein and
+  nucleotide fixtures and reports pairwise precision, recall, singleton
+  fraction, and Kira recall@2. Custom comparisons require a two-column
+  cluster-label/member-ID reference TSV. Set `KIRA_REQUIRE_EXTERNAL=1` to
+  require external tools and enforce fixture quality thresholds.
+- The comparison uses bidirectional coverage of 0.8, identity of 0.9, and one
+  thread. MMseqs2 uses aligned identity, CD-HIT/CD-HIT-EST use local identity,
+  and VSEARCH uses internal identity (definition 2) on the nucleotide fixture.
+  These identity definitions and the local/global alignment choices can yield
+  different clusters on other inputs.
