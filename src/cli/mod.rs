@@ -8,7 +8,7 @@ use crate::alignment::scoring::ScoringParams;
 use crate::cascade::CascadeLevel;
 use crate::cli::mmseqs_compat::{
     AlignmentModeArg, CascadeLevelArg, Cli, ClusterFormatArg, Commands, CommonOpts,
-    CompareMmseqsModeArg, DbTypeArg, GpuBackendArg, HotModeArg, SeedPolicyArg,
+    CompareMmseqsModeArg, DbTypeArg, GpuBackendArg, HotModeArg, SeedPolicyArg, StrandArg,
 };
 use crate::cluster::output::ClusterFormat;
 use crate::cluster::{ClusterConfig, run_clustering};
@@ -19,7 +19,7 @@ use crate::index::IndexHandle;
 use crate::index::build::{BuildIndexConfig, build_fresh_index};
 use crate::index::index_info::print_index_info;
 use crate::index::output::SearchOutput;
-use crate::index::search::{SearchAlignment, SearchOpts, search_index};
+use crate::index::search::{SearchAlignment, SearchOpts, SearchStrand, search_index};
 use crate::index::tier::HotMode;
 use crate::index::tune::seed_policy::{SeedPolicyMode, require_fixed_policy};
 use crate::index::tune::{TuneConfig, tune_index};
@@ -524,6 +524,11 @@ pub fn run() -> Result<()> {
                 alignment_mode: match args.alignment_mode {
                     AlignmentModeArg::Fast => SearchAlignment::Fast,
                     AlignmentModeArg::Sensitive => SearchAlignment::Sensitive,
+                },
+                strand: match args.strand {
+                    StrandArg::Plus => SearchStrand::Plus,
+                    StrandArg::Minus => SearchStrand::Minus,
+                    StrandArg::Both => SearchStrand::Both,
                 },
                 max_df: args.max_df,
                 prune_df_quantile: args.prune_df_quantile,

@@ -21,10 +21,11 @@ pub enum SearchField {
     TargetCoverage,
     RawScore,
     RankScore,
+    Strand,
 }
 
 impl SearchField {
-    const FIELDS: [Self; 14] = [
+    const FIELDS: [Self; 15] = [
         Self::Query,
         Self::Target,
         Self::QueryStart,
@@ -39,6 +40,7 @@ impl SearchField {
         Self::TargetCoverage,
         Self::RawScore,
         Self::RankScore,
+        Self::Strand,
     ];
 
     pub fn name(self) -> &'static str {
@@ -57,6 +59,7 @@ impl SearchField {
             Self::TargetCoverage => "tcov",
             Self::RawScore => "raw",
             Self::RankScore => "rank_score",
+            Self::Strand => "strand",
         }
     }
 
@@ -76,6 +79,7 @@ impl SearchField {
             Self::TargetCoverage => write!(w, "{:.6}", hit.target_coverage),
             Self::RawScore => write!(w, "{}", hit.alignment.score),
             Self::RankScore => write!(w, "{}", hit.score),
+            Self::Strand => w.write_all(hit.strand.symbol().as_bytes()),
         }
     }
 }
@@ -103,15 +107,20 @@ pub struct SearchOutput {
 }
 
 impl SearchOutput {
-    pub(crate) fn write_header(&self, w: &mut impl Write) -> std::io::Result<()> {
+    pub(crate) fn write_header(
+        &self,
+        w: &mut impl Write,
+        strand_column: bool,
+    ) -> std::io::Result<()> {
         if !self.header {
             return Ok(());
         }
         if self.fields.is_empty() {
-            return writeln!(
-                w,
-                "query_id\ttarget_global_id\tscore\tidentity\tcoverage\tseed_hits\tsegment_id\texplain\ttarget_name\ttarget_local_id"
-            );
+            w.write_all(b"query_id\ttarget_global_id\tscore\tidentity\tcoverage\tseed_hits\tsegment_id\texplain\ttarget_name\ttarget_local_id")?;
+            if strand_column {
+                w.write_all(b"\tquery_strand")?;
+            }
+            return w.write_all(b"\n");
         }
         for (idx, field) in self.fields.iter().enumerate() {
             if idx != 0 {
@@ -122,9 +131,14 @@ impl SearchOutput {
         w.write_all(b"\n")
     }
 
-    pub(crate) fn write_hit(&self, w: &mut impl Write, h: &Hit) -> std::io::Result<()> {
+    pub(crate) fn write_hit(
+        &self,
+        w: &mut impl Write,
+        h: &Hit,
+        strand_column: bool,
+    ) -> std::io::Result<()> {
         if self.fields.is_empty() {
-            return writeln!(
+            write!(
                 w,
                 "{}\t{}\t{}\t{:.6}\t{:.6}\t{}\t{}\t{}\t{}\t{}",
                 EscapedField(&h.query_id),
@@ -137,7 +151,11 @@ impl SearchOutput {
                 h.explain,
                 EscapedField(&h.target_name),
                 h.local_id,
-            );
+            )?;
+            if strand_column {
+                write!(w, "\t{}", h.strand.symbol())?;
+            }
+            return w.write_all(b"\n");
         }
         for (idx, field) in self.fields.iter().enumerate() {
             if idx != 0 {

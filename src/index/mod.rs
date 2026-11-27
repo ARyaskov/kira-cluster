@@ -4,7 +4,7 @@ use crate::alignment::scoring::ScoringParams;
 use crate::error::{AppError, ErrorKind, Result};
 use crate::index::manifest::Manifest;
 use crate::index::search::{
-    Hit, SearchAlignment, SearchOpts, search_query_sequence, validate_search_opts,
+    Hit, SearchAlignment, SearchOpts, SearchStrand, search_query_sequence, validate_search_opts,
 };
 
 pub mod bloom;
@@ -88,6 +88,7 @@ impl IndexHandle {
             min_coverage: 0.8,
             cov_mode: 0,
             alignment_mode: SearchAlignment::Fast,
+            strand: SearchStrand::Plus,
             max_df: None,
             prune_df_quantile: 0.9,
             max_seeds_per_query: 128,
@@ -102,7 +103,7 @@ impl IndexHandle {
     pub fn search(&self, query: &[u8], opts: &SearchOpts) -> Result<Vec<Hit>> {
         validate_search_opts(self, opts)?;
         let mut hits = Vec::new();
-        search_query_sequence(&self.segments, query, opts, &mut hits);
+        search_query_sequence(self, query, opts, &mut hits)?;
         Ok(hits)
     }
 

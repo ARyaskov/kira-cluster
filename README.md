@@ -161,10 +161,16 @@ fields also include `fident`, `nident` and `alnlen`. E-values and bit scores are
 not computed. In native TSV, complete headers escape backslashes, tabs, and line
 breaks.
 
+For nucleotide indexes, use `--strand plus|minus|both` to select query
+orientations. Minus and both append `query_strand` to native TSV. Add `strand`
+to custom output fields to show the orientation. Query coordinates refer to the
+original input in ascending order. Both checks the forward orientation first,
+shares the work budgets across orientations, and keeps one hit per target.
+
 ## Index upgrades
 
 Indexes created before the position-independent seed hash require a rebuild
-from their sequence databases. The sequence database format is unchanged.
+into a new index directory from their sequence databases. The sequence database format is unchanged.
 
 ## Limitations / Experimental
 

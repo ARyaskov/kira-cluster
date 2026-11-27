@@ -12,6 +12,13 @@ pub enum DbTypeArg {
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
+pub enum StrandArg {
+    Plus,
+    Minus,
+    Both,
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
 pub enum ClusterFormatArg {
     Native,
     Mmseqs,
@@ -212,6 +219,8 @@ pub struct SearchIndexArgs {
     pub cov_mode: u8,
     #[arg(long, value_enum, default_value = "fast")]
     pub alignment_mode: AlignmentModeArg,
+    #[arg(long, value_enum, default_value = "plus")]
+    pub strand: StrandArg,
     #[arg(long)]
     pub max_df: Option<u32>,
     #[arg(long, default_value_t = 0.90)]

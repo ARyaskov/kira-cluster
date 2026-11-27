@@ -1,8 +1,9 @@
-use std::collections::BTreeMap;
+use std::borrow::Cow;
+use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
 
-use crate::alignment::AlignmentResult;
 use crate::alignment::scoring::ScoringParams;
+use crate::alignment::{AlignmentResult, AlignmentSpan};
 use crate::cluster::kmer::{KmerSeed, SeedAlphabet, extract_seeds};
 use crate::error::{AppError, ErrorKind, Result};
 use crate::index::IndexHandle;
@@ -11,13 +12,35 @@ use crate::index::output::SearchOutput;
 use crate::index::scoring::{MAX_ALIGNMENT_CELLS, score_candidate};
 use crate::index::segment::SegmentHandle;
 use crate::io::atomic::write_atomic_with;
-use crate::seq::parse_records;
+use crate::seq::{DbType, parse_records, validate_seq};
 use crate::simd::SimdBackend;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SearchAlignment {
     Fast,
     Sensitive,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SearchStrand {
+    Plus,
+    Minus,
+    Both,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum HitStrand {
+    Plus,
+    Minus,
+}
+
+impl HitStrand {
+    pub fn symbol(self) -> &'static str {
+        match self {
+            Self::Plus => "+",
+            Self::Minus => "-",
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -30,6 +53,7 @@ pub struct SearchOpts {
     pub min_coverage: f32,
     pub cov_mode: u8,
     pub alignment_mode: SearchAlignment,
+    pub strand: SearchStrand,
     pub max_df: Option<u32>,
     pub prune_df_quantile: f32,
     pub max_seeds_per_query: u32,
@@ -48,6 +72,7 @@ pub struct Hit {
     pub local_id: u32,
     pub score: i32,
     pub alignment: AlignmentResult,
+    pub strand: HitStrand,
     pub identity: f32,
     pub coverage: f32,
     pub query_coverage: f32,
@@ -119,6 +144,12 @@ pub(crate) fn validate_search_opts(handle: &IndexHandle, opts: &SearchOpts) -> R
             "--cov-mode must be one of 0,1,2,3",
         ));
     }
+    if opts.strand != SearchStrand::Plus && expected.dbtype != "nucleotide" {
+        return Err(AppError::new(
+            ErrorKind::Validation,
+            "--strand minus/both requires a nucleotide index",
+        ));
+    }
     Ok(())
 }
 
@@ -133,10 +164,11 @@ pub fn search_index(
 
     let mut stats = SearchStats::default();
     write_atomic_with(out_tsv, |w| {
-        output.write_header(w)?;
+        let strand_column = opts.strand != SearchStrand::Plus;
+        output.write_header(w, strand_column)?;
         parse_records(query_input, |query_name, query_seq| {
             let mut hits = Vec::new();
-            let work = search_query_sequence(&handle.segments, &query_seq, opts, &mut hits);
+            let work = search_query_sequence(handle, &query_seq, opts, &mut hits)?;
             stats.postings_read += work.postings_read;
             stats.alignment_cells += work.alignment_cells;
             stats.budget_limited_queries += u64::from(work.budget_limited);
@@ -149,7 +181,7 @@ pub fn search_index(
 
             for mut h in hits {
                 h.query_id = query_name.clone();
-                output.write_hit(w, &h)?;
+                output.write_hit(w, &h, strand_column)?;
             }
             Ok(())
         })
@@ -159,17 +191,97 @@ pub fn search_index(
 }
 
 pub(crate) fn search_query_sequence(
-    segments: &[SegmentHandle],
+    handle: &IndexHandle,
     query: &[u8],
     opts: &SearchOpts,
     out_hits: &mut Vec<Hit>,
-) -> QueryWork {
-    let mut work = QueryWork::default();
-    let effective_k = opts.k;
-    let Some(first_segment) = segments.first() else {
-        return work;
+) -> Result<QueryWork> {
+    let query = if query.iter().any(u8::is_ascii_lowercase) {
+        Cow::Owned(query.to_ascii_uppercase())
+    } else {
+        Cow::Borrowed(query)
     };
-    let alphabet = SeedAlphabet::for_db(&first_segment.db.meta.dbtype);
+    let qlen = u32::try_from(query.len())
+        .map_err(|_| AppError::new(ErrorKind::Validation, "query length exceeds u32"))?;
+    let nucleotide = handle.parameters().dbtype == "nucleotide";
+    let dbtype = if nucleotide {
+        DbType::Nucleotide
+    } else {
+        DbType::Protein
+    };
+    validate_seq(&query, dbtype)?;
+    let alphabet = SeedAlphabet::for_db(dbtype.as_str());
+    let mut work = QueryWork::default();
+    let mut plus_hits = Vec::new();
+    if opts.strand != SearchStrand::Minus {
+        search_orientation(
+            &handle.segments,
+            &query,
+            opts,
+            alphabet,
+            &mut work,
+            &mut plus_hits,
+        );
+    }
+    if opts.strand != SearchStrand::Plus {
+        let reverse: Vec<_> = query.iter().rev().map(|&base| complement(base)).collect();
+        let mut minus_hits = Vec::new();
+        search_orientation(
+            &handle.segments,
+            &reverse,
+            opts,
+            alphabet,
+            &mut work,
+            &mut minus_hits,
+        );
+        for hit in &mut minus_hits {
+            hit.strand = HitStrand::Minus;
+            let span = hit.alignment.query;
+            hit.alignment.query = AlignmentSpan {
+                start: qlen - span.end,
+                end: qlen - span.start,
+            };
+        }
+        plus_hits.extend(minus_hits);
+    }
+    plus_hits.sort_unstable_by_key(|hit| (std::cmp::Reverse(hit.score), hit.target_id, hit.strand));
+    let mut seen = HashSet::with_capacity(plus_hits.len());
+    out_hits.extend(
+        plus_hits
+            .into_iter()
+            .filter(|hit| seen.insert(hit.target_id))
+            .take(opts.top_k),
+    );
+    Ok(work)
+}
+
+fn complement(base: u8) -> u8 {
+    match base {
+        b'A' => b'T',
+        b'T' | b'U' => b'A',
+        b'C' => b'G',
+        b'G' => b'C',
+        b'R' => b'Y',
+        b'Y' => b'R',
+        b'K' => b'M',
+        b'M' => b'K',
+        b'B' => b'V',
+        b'V' => b'B',
+        b'D' => b'H',
+        b'H' => b'D',
+        other => other,
+    }
+}
+
+fn search_orientation(
+    segments: &[SegmentHandle],
+    query: &[u8],
+    opts: &SearchOpts,
+    alphabet: SeedAlphabet,
+    work: &mut QueryWork,
+    out_hits: &mut Vec<Hit>,
+) {
+    let effective_k = opts.k;
     let seeds = extract_seeds(query, 0, effective_k, opts.m, alphabet);
     let selected_seeds = adaptive_seed_subset(&seeds, segments, opts);
 
@@ -249,6 +361,7 @@ pub(crate) fn search_query_sequence(
                     local_id: target.local_id,
                     score: final_score,
                     alignment: sc.alignment,
+                    strand: HitStrand::Plus,
                     identity: sc.identity,
                     coverage: sc.query_coverage.min(sc.target_coverage),
                     query_coverage: sc.query_coverage,
@@ -281,7 +394,6 @@ pub(crate) fn search_query_sequence(
     if out_hits.len() > opts.top_k {
         out_hits.truncate(opts.top_k);
     }
-    work
 }
 
 fn adaptive_seed_subset(
