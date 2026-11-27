@@ -42,8 +42,7 @@ fn createdb_works() {
         "stderr: {}",
         String::from_utf8_lossy(&out.stderr)
     );
-    assert!(root.join("meta.json").exists());
-    assert!(root.join("seqs.bin").exists());
+    assert!(kira_cluster::db::SeqDb::load(&root).is_ok());
 }
 
 #[test]
@@ -78,8 +77,7 @@ fn createdb_fastq_gz_works() {
         "stderr: {}",
         String::from_utf8_lossy(&out.stderr)
     );
-    assert!(out_db.join("meta.json").exists());
-    assert!(out_db.join("seqs.bin").exists());
+    assert!(kira_cluster::db::SeqDb::load(&out_db).is_ok());
 }
 
 #[test]

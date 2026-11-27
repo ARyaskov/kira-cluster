@@ -1,10 +1,10 @@
-use std::fs::{self, File, OpenOptions};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
 use crate::cluster::kmer::SeedAlphabet;
 use crate::error::{AppError, ErrorKind, Result};
+pub(crate) use crate::io::atomic::lock_writer as lock_index_writer;
 use crate::io::atomic::write_atomic;
 use crate::io::mmap::map_readonly;
 
@@ -67,20 +67,6 @@ pub fn save_manifest(indexdir: &Path, manifest: &Manifest) -> Result<()> {
     let bytes = serde_json::to_vec_pretty(manifest)
         .map_err(|e| AppError::new(ErrorKind::Internal, format!("serialize manifest: {e}")))?;
     write_atomic(&manifest_path(indexdir), &bytes)
-}
-
-pub(crate) fn lock_index_writer(indexdir: &Path) -> Result<File> {
-    fs::create_dir_all(indexdir)
-        .map_err(|e| AppError::io(format!("create dir {}", indexdir.display()), e))?;
-    let lock = OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .open(indexdir.join(".writer.lock"))
-        .map_err(|e| AppError::io(format!("open writer lock in {}", indexdir.display()), e))?;
-    lock.lock()
-        .map_err(|e| AppError::io(format!("lock index {}", indexdir.display()), e))?;
-    Ok(lock)
 }
 
 pub(crate) fn next_segment_id(indexdir: &Path, segments: &[ManifestSegment]) -> Result<u32> {

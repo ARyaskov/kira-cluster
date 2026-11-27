@@ -1,4 +1,4 @@
-use std::fs::{self, File};
+use std::fs::{self, File, OpenOptions};
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
 
@@ -58,4 +58,17 @@ where
     fs::rename(&tmp, path)
         .map_err(|e| AppError::io(format!("rename {} -> {}", tmp.display(), path.display()), e))?;
     Ok(())
+}
+
+pub(crate) fn lock_writer(directory: &Path) -> Result<File> {
+    fs::create_dir_all(directory)?;
+    let lock = OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(directory.join(".writer.lock"))
+        .map_err(|e| AppError::io(format!("open writer lock in {}", directory.display()), e))?;
+    lock.lock()
+        .map_err(|e| AppError::io(format!("lock {}", directory.display()), e))?;
+    Ok(lock)
 }

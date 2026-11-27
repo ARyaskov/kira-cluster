@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::process::Command;
 
@@ -40,21 +40,90 @@ fn createdb_is_deterministic() {
     run_createdb(&a);
     run_createdb(&b);
 
-    let names_a: BTreeSet<_> = std::fs::read_dir(&a)
-        .expect("read a")
-        .map(|e| e.expect("entry").file_name())
-        .collect();
-    let names_b: BTreeSet<_> = std::fs::read_dir(&b)
-        .expect("read b")
-        .map(|e| e.expect("entry").file_name())
-        .collect();
-    assert_eq!(names_a, names_b);
-
-    for name in names_a {
-        let pa = a.join(&name);
-        let pb = b.join(&name);
-        let ba = std::fs::read(&pa).expect("read pa");
-        let bb = std::fs::read(&pb).expect("read pb");
-        assert_eq!(ba, bb, "mismatch for {}", pa.display());
+    fn files(root: &Path) -> BTreeMap<std::path::PathBuf, Vec<u8>> {
+        let mut found = BTreeMap::new();
+        let mut dirs = vec![root.to_owned()];
+        while let Some(dir) = dirs.pop() {
+            for entry in std::fs::read_dir(dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    dirs.push(path);
+                } else {
+                    found.insert(
+                        path.strip_prefix(root).unwrap().to_owned(),
+                        std::fs::read(path).unwrap(),
+                    );
+                }
+            }
+        }
+        found
     }
+    assert_eq!(files(&a), files(&b));
+}
+
+#[test]
+fn concurrent_writers_publish_whole_generations_and_indexes_keep_their_snapshot() {
+    use kira_cluster::db::SeqDb;
+    let base = std::env::temp_dir().join("kira_cluster_db_generations");
+    if base.exists() {
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+    std::fs::create_dir_all(&base).unwrap();
+    let orig = base.join("orig.fa");
+    let a = base.join("a.fa");
+    let b = base.join("b.fa");
+    let db = base.join("db");
+    let idx = base.join("idx");
+    let hits = base.join("hits");
+    std::fs::write(&orig, b">original\nACGTACGTACGT\n").unwrap();
+    std::fs::write(&a, b">first\nCCCCCCCCCCCC\n>second\nTTTT\n").unwrap();
+    std::fs::write(&b, b">other\nAAAAAAAAAAAAAAAA\n").unwrap();
+    let writer = |input: &Path| {
+        Command::new(bin())
+            .arg("createdb")
+            .arg(input)
+            .arg(&db)
+            .spawn()
+            .unwrap()
+    };
+    assert!(writer(&orig).wait().unwrap().success());
+    let snapshot = SeqDb::load(&db).unwrap();
+    assert!(
+        Command::new(bin())
+            .arg("build-index")
+            .arg(&db)
+            .arg(&idx)
+            .args(["--k", "4"])
+            .status()
+            .unwrap()
+            .success()
+    );
+    let orphan = db.join("generation-0000000000000002.staging");
+    std::fs::create_dir(&orphan).unwrap();
+    let mut w1 = writer(&a);
+    let mut w2 = writer(&b);
+    assert!(w1.wait().unwrap().success());
+    assert!(w2.wait().unwrap().success());
+
+    let published = SeqDb::load(&db).unwrap();
+    let records: Vec<_> = (0..published.n_seqs() as u32)
+        .map(|id| published.get(id).unwrap())
+        .collect();
+    assert!(
+        records == [("first", &b"CCCCCCCCCCCC"[..]), ("second", &b"TTTT"[..])]
+            || records == [("other", &b"AAAAAAAAAAAAAAAA"[..])]
+    );
+    assert_eq!(snapshot.get(0), Some(("original", &b"ACGTACGTACGT"[..])));
+    assert!(
+        Command::new(bin())
+            .arg("search-index")
+            .arg(&idx)
+            .arg(&orig)
+            .arg(&hits)
+            .args(["--format-output", "target"])
+            .status()
+            .unwrap()
+            .success()
+    );
+    assert_eq!(std::fs::read_to_string(hits).unwrap(), "original\n");
 }

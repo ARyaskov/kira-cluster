@@ -70,10 +70,11 @@ fn u32_vec_to_le_bytes(v: &[u32]) -> Vec<u8> {
 }
 
 pub fn run_createdb(cfg: &CreateDbConfig) -> Result<DbMeta> {
-    fs::create_dir_all(&cfg.dbdir)
-        .map_err(|e| AppError::io(format!("create dir {}", cfg.dbdir.display()), e))?;
+    super::generation::publish(&cfg.dbdir, |staging| write_generation(cfg, staging))
+}
 
-    let mut writers = open_temp_writers(&cfg.dbdir)?;
+fn write_generation(cfg: &CreateDbConfig, dbdir: &Path) -> Result<DbMeta> {
+    let mut writers = open_temp_writers(dbdir)?;
 
     let mut n_seqs: u64 = 0;
     let mut total_bases: u64 = 0;
@@ -143,23 +144,20 @@ pub fn run_createdb(cfg: &CreateDbConfig) -> Result<DbMeta> {
         .flush()
         .map_err(|e| AppError::io("flush seqs.bin.tmp", e))?;
 
-    finalize_temp_file(&writers.names_tmp, &cfg.dbdir.join("names.bin"))?;
-    finalize_temp_file(&writers.seqs_tmp, &cfg.dbdir.join("seqs.bin"))?;
+    finalize_temp_file(&writers.names_tmp, &dbdir.join("names.bin"))?;
+    finalize_temp_file(&writers.seqs_tmp, &dbdir.join("seqs.bin"))?;
 
     write_atomic(
-        &cfg.dbdir.join("name_offsets.u64"),
+        &dbdir.join("name_offsets.u64"),
         &u64_vec_to_le_bytes(&name_offsets),
     )?;
     write_atomic(
-        &cfg.dbdir.join("seq_offsets.u64"),
+        &dbdir.join("seq_offsets.u64"),
         &u64_vec_to_le_bytes(&seq_offsets),
     )?;
+    write_atomic(&dbdir.join("seq_lens.u32"), &u32_vec_to_le_bytes(&seq_lens))?;
     write_atomic(
-        &cfg.dbdir.join("seq_lens.u32"),
-        &u32_vec_to_le_bytes(&seq_lens),
-    )?;
-    write_atomic(
-        &cfg.dbdir.join("checksums.u64"),
+        &dbdir.join("checksums.u64"),
         &u64_vec_to_le_bytes(&checksums),
     )?;
 
@@ -187,12 +185,17 @@ pub fn run_createdb(cfg: &CreateDbConfig) -> Result<DbMeta> {
 
     let meta_bytes = serde_json::to_vec_pretty(&meta)
         .map_err(|e| AppError::new(ErrorKind::Internal, format!("serialize meta.json: {e}")))?;
-    write_atomic(&cfg.dbdir.join("meta.json"), &meta_bytes)?;
+    write_atomic(&dbdir.join("meta.json"), &meta_bytes)?;
 
     Ok(meta)
 }
 
 pub fn load_meta(dbdir: &Path) -> Result<DbMeta> {
+    let generation = super::generation::current(dbdir)?;
+    read_meta(&super::generation::path(dbdir, generation.as_deref())?)
+}
+
+pub(super) fn read_meta(dbdir: &Path) -> Result<DbMeta> {
     let map = map_readonly(&dbdir.join("meta.json"))?;
     let meta: DbMeta = serde_json::from_slice(&map)
         .map_err(|e| AppError::new(ErrorKind::Parse, format!("parse meta.json: {e}")))?;

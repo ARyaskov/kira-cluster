@@ -8,6 +8,7 @@ use crate::io::mmap::map_readonly;
 
 pub struct SeqDb {
     pub(crate) meta: DbMeta,
+    generation: Option<String>,
     names: Vec<String>,
     seq_offsets: Vec<u64>,
     seq_lens: Vec<u32>,
@@ -16,7 +17,13 @@ pub struct SeqDb {
 
 impl SeqDb {
     pub fn load(dbdir: &Path) -> Result<Self> {
-        let meta = super::createdb::load_meta(dbdir)?;
+        let generation = super::generation::current(dbdir)?;
+        Self::load_generation(dbdir, generation.as_deref())
+    }
+
+    pub(crate) fn load_generation(root: &Path, generation: Option<&str>) -> Result<Self> {
+        let dbdir = super::generation::path(root, generation)?;
+        let meta = super::createdb::read_meta(&dbdir)?;
         if meta.version != 1
             || meta.endian != "little"
             || meta.encoding != "ascii_upper"
@@ -59,11 +66,16 @@ impl SeqDb {
 
         Ok(Self {
             meta,
+            generation: generation.map(str::to_owned),
             names,
             seq_offsets,
             seq_lens,
             seqs_map,
         })
+    }
+
+    pub fn generation(&self) -> Option<&str> {
+        self.generation.as_deref()
     }
 
     pub fn metadata(&self) -> &DbMeta {

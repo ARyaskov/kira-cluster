@@ -188,6 +188,7 @@ fn build_segment(
         reduced_alphabet: cfg.reduced_alphabet,
         segment_id,
         db_fingerprint: db.fingerprint(),
+        db_generation: db.generation().map(str::to_owned),
         db_path: db_path
             .to_str()
             .ok_or_else(|| AppError::new(ErrorKind::Validation, "database path is not UTF-8"))?

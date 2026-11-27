@@ -24,6 +24,8 @@ pub struct SegmentMeta {
     pub segment_id: u32,
     pub db_fingerprint: u64,
     pub db_path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub db_generation: Option<String>,
     pub k: usize,
     pub m: usize,
     pub seed: u64,
@@ -129,7 +131,7 @@ impl SegmentHandle {
         } else {
             PgmIndexV2::build(as_u64_slice(&keys_map), 1024.max(keys_len / 64))?
         };
-        let db = SeqDb::load(Path::new(&meta.db_path))?;
+        let db = SeqDb::load_generation(Path::new(&meta.db_path), meta.db_generation.as_deref())?;
         if meta.n_seqs != db.n_seqs() as u64 || meta.db_fingerprint != db.fingerprint() {
             return Err(AppError::new(
                 ErrorKind::Validation,

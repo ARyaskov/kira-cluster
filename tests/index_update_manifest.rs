@@ -154,7 +154,9 @@ fn update_index_appends_manifest_segment() {
         .collect();
     assert_eq!(ids, [0, 1, 3, 4]);
 
-    let db_payload = db1.join("seqs.bin");
+    let db_payload = db1
+        .join(meta0["db_generation"].as_str().unwrap())
+        .join("seqs.bin");
     let mut changed = std::fs::read(&db_payload).unwrap();
     changed[0] = b'T';
     std::fs::write(&db_payload, changed).unwrap();
