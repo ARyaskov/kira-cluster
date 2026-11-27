@@ -471,6 +471,8 @@ pub fn run() -> Result<()> {
                 match args.cluster_format {
                     ClusterFormatArg::Native => ClusterFormat::Native,
                     ClusterFormatArg::Mmseqs => ClusterFormat::Mmseqs,
+                    ClusterFormatArg::CdHit => ClusterFormat::CdHit,
+                    ClusterFormatArg::Uc => ClusterFormat::Uc,
                 },
             )?;
 

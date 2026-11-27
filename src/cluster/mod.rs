@@ -70,7 +70,7 @@ pub fn run_clustering(
 
     let result = greedy::cluster(&db, cfg, k)?;
     let write_guard = cfg.profiler.as_ref().map(|p| p.stage("final_write"));
-    output::write_outputs(result_dir, &db, &result, format)?;
+    output::write_outputs(result_dir, &db, &result, cfg, format)?;
     drop(write_guard);
 
     let profile = cfg.profiler.as_ref().map(|p| p.snapshot());

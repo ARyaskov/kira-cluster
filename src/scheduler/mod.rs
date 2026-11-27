@@ -209,6 +209,6 @@ fn run_gapped_stage(
 /// (unbanded) clustering result bit-for-bit on UniRef50; 1/8 was ~1.6x faster
 /// but lost a handful of merges, so 1/4 is kept as the lossless default. Short
 /// sequences get a band >= their length, i.e. a full alignment.
-fn band_half_width(la: usize, lb: usize) -> usize {
+pub(crate) fn band_half_width(la: usize, lb: usize) -> usize {
     (la.max(lb) / 4).max(64)
 }

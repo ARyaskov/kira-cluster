@@ -33,6 +33,23 @@ pub fn smith_waterman_gotoh_banded_tb(
     scoring: &ScoringParams,
     half_band: usize,
 ) -> AlignmentResult {
+    align_with_trace(a, b, scoring, half_band, |_| {})
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum TraceStep {
+    Pair,
+    GapInFirst,
+    GapInSecond,
+}
+
+pub(crate) fn align_with_trace(
+    a: &[u8],
+    b: &[u8],
+    scoring: &ScoringParams,
+    half_band: usize,
+    mut emit: impl FnMut(TraceStep),
+) -> AlignmentResult {
     if a.is_empty() || b.is_empty() {
         return AlignmentResult::default();
     }
@@ -181,6 +198,7 @@ pub fn smith_waterman_gotoh_banded_tb(
             State::H => match d & H_MASK {
                 H_ZERO => break,
                 H_DIAG => {
+                    emit(TraceStep::Pair);
                     aligned_len += 1;
                     if a[i - 1] == b[j - 1] {
                         matches += 1;
@@ -192,6 +210,7 @@ pub fn smith_waterman_gotoh_banded_tb(
                 _ => state = State::F,
             },
             State::E => {
+                emit(TraceStep::GapInFirst);
                 aligned_len += 1; // gap in a, consumes a b column
                 let ext = d & E_EXTEND != 0;
                 j -= 1;
@@ -200,6 +219,7 @@ pub fn smith_waterman_gotoh_banded_tb(
                 }
             }
             State::F => {
+                emit(TraceStep::GapInSecond);
                 aligned_len += 1; // gap in b, consumes an a column
                 let ext = d & F_EXTEND != 0;
                 i -= 1;

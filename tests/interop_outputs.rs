@@ -93,3 +93,59 @@ fn exports_named_clusters_and_alignment_coordinates() {
     assert!(legacy.contains("q\\tlabel\t"));
     assert!(legacy.contains("\trep\\tannotation\\\\with slash\t"));
 }
+
+#[test]
+fn exports_cd_hit_and_uc_memberships_with_real_indel_coordinates() {
+    use kira_cluster::interop::{ClusterEncoding, read_membership};
+
+    let base = std::env::temp_dir().join("kira_cluster_compat_memberships");
+    if base.exists() {
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+    std::fs::create_dir_all(&base).unwrap();
+    let input = base.join("input.fna");
+    let results = base.join("results");
+    let tmp = base.join("tmp");
+    std::fs::write(
+        &input,
+        b">rep\nCGTACGAGGCAGTTATCCACATAGGC\n>member\nCGTACGAGGCAGATCCACATAGGC\n",
+    )
+    .unwrap();
+
+    for (format, filename, encoding) in [
+        ("cd-hit", "clusters.clstr", ClusterEncoding::CdHit),
+        ("uc", "clusters.uc", ClusterEncoding::Uc),
+    ] {
+        run(
+            &[
+                "easy-cluster",
+                "--cluster-format",
+                format,
+                "--dbtype",
+                "nucleotide",
+                "--alignment-mode",
+                "sensitive",
+                "--k-mer-size",
+                "3",
+                "--kmer-per-seq",
+                "50",
+            ],
+            &[&input, &results, &tmp],
+        );
+        let encoded = std::fs::read_to_string(results.join(filename)).unwrap();
+        let members = read_membership(encoded.as_bytes(), encoding).unwrap();
+        assert_eq!(members.len(), 2);
+        assert_eq!(members["rep"], members["member"]);
+        if format == "uc" {
+            assert!(
+                encoded.contains("H\t0\t24\t92.3\t+\t0\t0\t12M2I12M\tmember\trep"),
+                "{encoded}"
+            );
+        } else {
+            assert!(
+                encoded.contains("24nt, >member... at 1:24:1:26/+/92.31%"),
+                "{encoded}"
+            );
+        }
+    }
+}

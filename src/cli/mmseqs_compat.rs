@@ -22,6 +22,8 @@ pub enum StrandArg {
 pub enum ClusterFormatArg {
     Native,
     Mmseqs,
+    CdHit,
+    Uc,
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]

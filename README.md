@@ -154,6 +154,11 @@ representative/member TSV. The first whitespace-delimited token of each input
 header must be unique. `sequence_ids.tsv` maps those identifiers and internal
 numeric IDs to the original headers. Native clustering output remains the default.
 
+Use `--cluster-format cd-hit` for `clusters.clstr` or `--cluster-format uc`
+for nucleotide `clusters.uc`. These formats include identity and coordinates
+or CIGAR from Kira's own pair alignments. Exporting alignment details can require
+another pass over accepted pairs.
+
 For search, select fields with `--format-output query,target,pident,qstart,qend,tstart,tend,qcov,tcov,raw,rank_score`.
 `--format-header` writes the column names. Coordinates are one-based inclusive.
 `raw` is the alignment score and `rank_score` includes seed evidence. Supported
