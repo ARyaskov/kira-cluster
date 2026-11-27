@@ -201,7 +201,7 @@ fn member_alignment(
     cfg: &ClusterConfig,
     trace: Option<&mut Vec<u8>>,
 ) -> AlignmentResult {
-    if cfg.cascade_level == CascadeLevel::Fast {
+    if rep == member || cfg.cascade_level == CascadeLevel::Fast {
         let aligned_len = rep.len().min(member.len()) as u32;
         let span = AlignmentSpan {
             start: 0,

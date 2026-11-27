@@ -49,3 +49,42 @@ fn easy_cluster_produces_expected_cluster_count() {
     assert_eq!(lines, 5, "clusters.tsv:\n{clusters}");
     assert!(result.join("rep_seqs.fasta").exists());
 }
+
+#[test]
+fn exact_duplicates_survive_frequency_masking_and_short_sequences() {
+    use std::fmt::Write as _;
+    let base = std::env::temp_dir().join("kira_cluster_exact_duplicates");
+    std::fs::create_dir_all(&base).unwrap();
+    let input = base.join("input.fasta");
+    let result = base.join("result");
+    let mut fasta = String::new();
+    for id in 0..1025 {
+        writeln!(fasta, ">copy{id}\nACGTACGTACGTACGT").unwrap();
+    }
+    fasta.push_str(">short0\nA\n>short1\nA\n");
+    std::fs::write(&input, fasta).unwrap();
+    let run = Command::new(env!("CARGO_BIN_EXE_kira-cluster"))
+        .arg("easy-cluster")
+        .arg(input)
+        .arg(&result)
+        .arg(base.join("tmp"))
+        .args(["--k-mer-size", "4", "--threads", "2"])
+        .output()
+        .unwrap();
+    assert!(
+        run.status.success(),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    let rows = std::fs::read_to_string(result.join("clusters.tsv")).unwrap();
+    let expected: String = (0..1027)
+        .map(|id| {
+            if id < 1025 {
+                format!("0\t0\t{id}\n")
+            } else {
+                format!("1\t1025\t{id}\n")
+            }
+        })
+        .collect();
+    assert_eq!(rows, expected);
+}

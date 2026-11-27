@@ -25,7 +25,26 @@ impl KmerTable {
         pool: Option<&rayon::ThreadPool>,
         profiler: Option<&Profiler>,
     ) -> Self {
-        let n = db.n_seqs();
+        Self::build_for_ids(
+            db,
+            &(0..db.n_seqs() as u32).collect::<Vec<_>>(),
+            k,
+            m,
+            reduce,
+            pool,
+            profiler,
+        )
+    }
+
+    pub(crate) fn build_for_ids(
+        db: &SeqDb,
+        ids: &[u32],
+        k: usize,
+        m: usize,
+        reduce: bool,
+        pool: Option<&rayon::ThreadPool>,
+        profiler: Option<&Profiler>,
+    ) -> Self {
         let alphabet = if reduce {
             SeedAlphabet::Dayhoff6
         } else {
@@ -46,20 +65,12 @@ impl KmerTable {
         let seed_guard = profiler.map(|p| p.stage("seed_generation"));
         let mut entries: Vec<KmerEntry> = match pool {
             Some(p) => p.install(|| {
-                (0..n)
-                    .into_par_iter()
+                ids.par_iter()
+                    .copied()
                     .map_init(
                         || (SeedScratch::default(), Vec::<KmerSeed>::new()),
                         |(scratch, buf), idx| {
-                            extract_seeds_into(
-                                db.seq(idx as u32),
-                                idx as u32,
-                                k,
-                                m,
-                                alphabet,
-                                scratch,
-                                buf,
-                            );
+                            extract_seeds_into(db.seq(idx), idx, k, m, alphabet, scratch, buf);
                             to_entries(buf)
                         },
                     )
@@ -70,16 +81,8 @@ impl KmerTable {
                 let mut scratch = SeedScratch::default();
                 let mut buf = Vec::new();
                 let mut acc = Vec::new();
-                for idx in 0..n {
-                    extract_seeds_into(
-                        db.seq(idx as u32),
-                        idx as u32,
-                        k,
-                        m,
-                        alphabet,
-                        &mut scratch,
-                        &mut buf,
-                    );
+                for &idx in ids {
+                    extract_seeds_into(db.seq(idx), idx, k, m, alphabet, &mut scratch, &mut buf);
                     acc.extend(buf.iter().map(|s| KmerEntry {
                         hash: s.hash,
                         seq_id: s.seq_id,

@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use crate::cascade::thresholds_for;
 use crate::cluster::ClusterConfig;
 use crate::cluster::table::KmerTable;
@@ -27,8 +29,21 @@ pub fn cluster(db: &SeqDb, cfg: &ClusterConfig, k: usize) -> Result<ClusterResul
     };
     let pool_ref = pool.as_ref();
 
-    let table = KmerTable::build(
+    let mut first_by_sequence = HashMap::new();
+    let mut unique = Vec::new();
+    let canonical: Vec<_> = (0..db.n_seqs() as u32)
+        .map(|id| {
+            *first_by_sequence.entry(db.seq(id)).or_insert_with(|| {
+                unique.push(id);
+                id
+            })
+        })
+        .collect();
+    drop(first_by_sequence);
+
+    let table = KmerTable::build_for_ids(
         db,
+        &unique,
         k,
         cfg.kmer_per_seq,
         cfg.reduce_alphabet,
@@ -46,7 +61,7 @@ pub fn cluster(db: &SeqDb, cfg: &ClusterConfig, k: usize) -> Result<ClusterResul
         cfg.sensitivity,
     );
 
-    let mut order: Vec<u32> = (0..db.n_seqs() as u32).collect();
+    let mut order = unique;
     order.sort_by(|a, b| db.seq_len(*b).cmp(&db.seq_len(*a)).then(a.cmp(b)));
 
     let mut assignments: Vec<Option<u32>> = vec![None; db.n_seqs()];
@@ -85,16 +100,9 @@ pub fn cluster(db: &SeqDb, cfg: &ClusterConfig, k: usize) -> Result<ClusterResul
     }
     drop(greedy_guard);
 
-    let assignments = assignments
+    let assignments = canonical
         .into_iter()
-        .enumerate()
-        .map(|(i, cid)| {
-            cid.unwrap_or_else(|| {
-                let new_cid = representatives.len() as u32;
-                representatives.push(i as u32);
-                new_cid
-            })
-        })
+        .map(|id| assignments[id as usize].expect("every unique sequence was assigned"))
         .collect();
 
     if let Some(p) = &cfg.profiler {
