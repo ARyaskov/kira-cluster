@@ -284,172 +284,136 @@ fn search_orientation(
     let effective_k = opts.k;
     let seeds = extract_seeds(query, 0, effective_k, opts.m, alphabet);
     let selected_seeds = adaptive_seed_subset(&seeds, segments, opts);
+    let n_seqs: u64 = segments.iter().map(|segment| segment.meta.n_seqs).sum();
+    let mut evidence = BTreeMap::<(usize, u32), CandidateEvidence>::new();
 
-    for seg in segments {
-        let mut evidence: BTreeMap<u32, CandidateEvidence> = BTreeMap::new();
-        for s in &selected_seeds {
-            let key = s.hash ^ opts.seed;
-            let Some(idx) = seg.find_key(key) else {
-                continue;
-            };
-            let df = seg.df(idx);
-            if opts.max_df.is_some_and(|limit| df > limit) {
-                continue;
-            }
-            if u64::from(df) > opts.work_budget.saturating_sub(work.postings_read) {
-                work.budget_limited = true;
-                continue;
-            }
-            let Some(postings) = seg.postings_for_key_index(idx, opts.backend)? else {
+    for seed in selected_seeds {
+        if seed.df > opts.work_budget.saturating_sub(work.postings_read) {
+            work.budget_limited = true;
+            continue;
+        }
+        let weight = (idf(n_seqs, seed.df) * 1024.0).round().max(1.0) as i32;
+        for (segment, key_index, df) in seed.matches {
+            let Some(postings) =
+                segments[segment].postings_for_key_index(key_index, opts.backend)?
+            else {
                 continue;
             };
             work.postings_read += u64::from(df);
-            let weight = (idf(seg.meta.n_seqs, df) * 1024.0).round().max(1.0) as i32;
-            for seq_id in postings {
-                let item = evidence.entry(seq_id).or_default();
+            for id in postings {
+                let item = evidence.entry((segment, id)).or_default();
                 if let Some(slot) = item.top_keys.get_mut(item.seed_hits as usize) {
-                    *slot = key;
+                    *slot = seed.key;
                 }
                 item.seed_hits += 1;
                 item.weight = item.weight.saturating_add(weight);
             }
         }
-
-        let mut candidates: Vec<_> = evidence
-            .into_iter()
-            .filter(|(_, item)| item.seed_hits >= opts.min_seed_hits)
-            .collect();
-        candidates.sort_unstable_by_key(|(id, item)| {
-            (
-                std::cmp::Reverse(item.seed_hits),
-                std::cmp::Reverse(item.weight),
-                *id,
-            )
-        });
-        let mut cand_hits = Vec::new();
-        for (seq_id, item) in candidates {
-            let cells = (query.len() as u64).saturating_mul(u64::from(seg.db.seq_len(seq_id)));
-            if cells > MAX_ALIGNMENT_CELLS
-                || cells
-                    > opts
-                        .alignment_cell_budget
-                        .saturating_sub(work.alignment_cells)
-            {
-                work.budget_limited = true;
-                continue;
-            }
-            // Charge the full upper bound before entering the alignment path.
-            work.alignment_cells += cells;
-            let seeds_hit = item.seed_hits;
-            let seed_weight = item.weight;
-            let top_keys = &item.top_keys[..(seeds_hit as usize).min(item.top_keys.len())];
-            if let Some(sc) = score_candidate(query, seg.db.seq(seq_id), opts) {
-                let final_score = sc
-                    .alignment
-                    .score
-                    .saturating_add((seeds_hit as i32).saturating_mul(4))
-                    .saturating_add(seed_weight / 256);
-                let target = seg.seq_ref(seq_id);
-                let explain = format!(
-                    "k={};keys={:x?};count={};w={}",
-                    effective_k, top_keys, seeds_hit, seed_weight
-                );
-                cand_hits.push(Hit {
-                    query_id: String::new(),
-                    target_id: target.global_id,
-                    target_name: target.name.to_string(),
-                    local_id: target.local_id,
-                    score: final_score,
-                    alignment: sc.alignment,
-                    strand: HitStrand::Plus,
-                    identity: sc.identity,
-                    coverage: sc.query_coverage.min(sc.target_coverage),
-                    query_coverage: sc.query_coverage,
-                    target_coverage: sc.target_coverage,
-                    seeds_hit,
-                    segment_id: seg.meta.segment_id,
-                    explain,
-                });
-            }
-        }
-
-        cand_hits.sort_by(|a, b| {
-            b.score
-                .cmp(&a.score)
-                .then(a.target_id.cmp(&b.target_id))
-                .then(a.segment_id.cmp(&b.segment_id))
-        });
-        if cand_hits.len() > opts.top_k {
-            cand_hits.truncate(opts.top_k);
-        }
-        out_hits.extend(cand_hits);
     }
 
-    out_hits.sort_by(|a, b| {
-        b.score
-            .cmp(&a.score)
-            .then(a.target_id.cmp(&b.target_id))
-            .then(a.segment_id.cmp(&b.segment_id))
+    let mut candidates: Vec<_> = evidence
+        .into_iter()
+        .filter(|(_, item)| item.seed_hits >= opts.min_seed_hits)
+        .collect();
+    candidates.sort_unstable_by_key(|(id, item)| {
+        (
+            std::cmp::Reverse(item.seed_hits),
+            std::cmp::Reverse(item.weight),
+            *id,
+        )
     });
-    if out_hits.len() > opts.top_k {
-        out_hits.truncate(opts.top_k);
+    let mut best = BTreeMap::new();
+    for ((segment, seq_id), item) in candidates {
+        let seg = &segments[segment];
+        let cells = (query.len() as u64).saturating_mul(u64::from(seg.db.seq_len(seq_id)));
+        if cells > MAX_ALIGNMENT_CELLS
+            || cells
+                > opts
+                    .alignment_cell_budget
+                    .saturating_sub(work.alignment_cells)
+        {
+            work.budget_limited = true;
+            continue;
+        }
+        work.alignment_cells += cells;
+        let seeds_hit = item.seed_hits;
+        let seed_weight = item.weight;
+        let top_keys = &item.top_keys[..(seeds_hit as usize).min(item.top_keys.len())];
+        if let Some(sc) = score_candidate(query, seg.db.seq(seq_id), opts) {
+            let final_score = sc
+                .alignment
+                .score
+                .saturating_add((seeds_hit as i32).saturating_mul(4))
+                .saturating_add(seed_weight / 256);
+            let target = seg.seq_ref(seq_id);
+            let explain =
+                format!("k={effective_k};keys={top_keys:x?};count={seeds_hit};w={seed_weight}");
+            let hit = Hit {
+                query_id: String::new(),
+                target_id: target.global_id,
+                target_name: target.name.to_string(),
+                local_id: target.local_id,
+                score: final_score,
+                alignment: sc.alignment,
+                strand: HitStrand::Plus,
+                identity: sc.identity,
+                coverage: sc.query_coverage.min(sc.target_coverage),
+                query_coverage: sc.query_coverage,
+                target_coverage: sc.target_coverage,
+                seeds_hit,
+                segment_id: seg.meta.segment_id,
+                explain,
+            };
+            best.insert((std::cmp::Reverse(hit.score), hit.target_id), hit);
+            if best.len() > opts.top_k {
+                best.pop_last();
+            }
+        }
     }
+
+    out_hits.extend(best.into_values());
     Ok(())
+}
+
+struct SeedEvidence {
+    key: u64,
+    df: u64,
+    matches: Vec<(usize, usize, u32)>,
 }
 
 fn adaptive_seed_subset(
     seeds: &[KmerSeed],
     segments: &[SegmentHandle],
     opts: &SearchOpts,
-) -> Vec<KmerSeed> {
-    if seeds.is_empty() {
-        return Vec::new();
-    }
-
-    let mut distinct = BTreeMap::new();
-    for seed in seeds {
-        distinct
-            .entry(seed.hash)
-            .and_modify(|current: &mut KmerSeed| {
-                if seed.pos < current.pos {
-                    *current = *seed;
-                }
-            })
-            .or_insert(*seed);
-    }
-    let mut seed_df: Vec<(KmerSeed, u32)> = Vec::with_capacity(distinct.len());
-    for s in distinct.into_values() {
-        let mut best_df = u32::MAX;
-        for seg in segments {
-            let key = s.hash ^ opts.seed;
-            if let Some(idx) = seg.find_key(key) {
-                best_df = best_df.min(seg.df(idx));
+) -> Vec<SeedEvidence> {
+    let distinct: std::collections::BTreeSet<_> =
+        seeds.iter().map(|s| s.hash ^ opts.seed).collect();
+    let mut selected = Vec::new();
+    for key in distinct {
+        let mut matches = Vec::new();
+        let mut df = 0u64;
+        for (segment, handle) in segments.iter().enumerate() {
+            if let Some(idx) = handle.find_key(key)
+                && handle.has_postings(idx)
+            {
+                let count = handle.df(idx);
+                df += u64::from(count);
+                matches.push((segment, idx, count));
             }
         }
-        seed_df.push((s, best_df));
+        if !matches.is_empty() && opts.max_df.is_none_or(|limit| df <= u64::from(limit)) {
+            selected.push(SeedEvidence { key, df, matches });
+        }
+    }
+    if selected.is_empty() {
+        return selected;
     }
 
-    let q = opts.prune_df_quantile.clamp(0.0, 1.0);
-    let mut vals: Vec<u32> = seed_df.iter().map(|(_, df)| *df).collect();
-    let idx = ((vals.len() - 1) as f32 * q).round() as usize;
-    let idx = idx.min(vals.len() - 1);
-    let (_, threshold, _) = vals.select_nth_unstable(idx);
-    let threshold = *threshold;
-
-    let mut kept: Vec<(KmerSeed, u32)> = seed_df
-        .into_iter()
-        .filter(|(_, df)| *df <= threshold)
-        .collect();
-
-    kept.sort_unstable_by(|a, b| {
-        a.1.cmp(&b.1)
-            .then(a.0.hash.cmp(&b.0.hash))
-            .then(a.0.pos.cmp(&b.0.pos))
-    });
-    let cap = opts.max_seeds_per_query.max(1) as usize;
-    if kept.len() > cap {
-        kept.truncate(cap);
-    }
-
-    kept.into_iter().map(|(s, _)| s).collect()
+    let mut counts: Vec<_> = selected.iter().map(|seed| seed.df).collect();
+    let rank = ((counts.len() - 1) as f64 * f64::from(opts.prune_df_quantile)).round() as usize;
+    let (_, threshold, _) = counts.select_nth_unstable(rank);
+    selected.retain(|seed| seed.df <= *threshold);
+    selected.sort_unstable_by_key(|seed| (seed.df, seed.key));
+    selected.truncate(opts.max_seeds_per_query.max(1) as usize);
+    selected
 }

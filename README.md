@@ -131,8 +131,8 @@ without the positional identity filter. Use `--cov-mode 1` for target coverage
 or `--cov-mode 2` for query coverage. Indexed pair alignment is capped at 16
 million cells. `--work-budget` caps postings per query across all segments
 (default 1,000,000), and `--alignment-cell-budget` caps total candidate DP cells
-per query (default 256,000,000). Posting lists that exceed the remaining budget
-are skipped before decoding. The search summary reports budget-limited queries.
+per query (default 256,000,000). Seed posting lists are budgeted across all segments before decoding.
+Document frequencies and candidate priorities are computed over the index. The search summary reports budget-limited queries.
 
 ## Streaming input
 

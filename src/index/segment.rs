@@ -257,6 +257,11 @@ impl SegmentHandle {
         }
     }
 
+    pub(crate) fn has_postings(&self, idx: usize) -> bool {
+        !matches!(&self.storage, SegmentStorage::Tiered { codec_hot: HotCodec::Skip, tiers_map, .. }
+            if tiers_map.as_ref()[idx] == 1)
+    }
+
     pub fn postings_for_key_index(
         &self,
         idx: usize,
