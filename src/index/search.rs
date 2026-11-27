@@ -2,7 +2,7 @@ use std::io::Write;
 use std::path::Path;
 
 use crate::alignment::scoring::ScoringParams;
-use crate::cluster::kmer::{KmerSeed, extract_seeds};
+use crate::cluster::kmer::{KmerSeed, SeedAlphabet, extract_seeds};
 use crate::error::{AppError, ErrorKind, Result};
 use crate::index::IndexHandle;
 use crate::index::df::idf;
@@ -153,7 +153,11 @@ pub fn search_query_sequence(
         .unwrap_or(opts.k)
         .max(1);
 
-    let seeds = extract_seeds(query, 0, effective_k, opts.m);
+    let Some(first_segment) = segments.first() else {
+        return;
+    };
+    let alphabet = SeedAlphabet::for_db(&first_segment.db.meta.dbtype);
+    let seeds = extract_seeds(query, 0, effective_k, opts.m, alphabet);
     let selected_seeds = adaptive_seed_subset(&seeds, segments, opts);
 
     for seg in segments {

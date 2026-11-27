@@ -4,6 +4,7 @@ use memmap2::Mmap;
 use serde::{Deserialize, Serialize};
 
 use crate::cluster::SeqDb;
+use crate::cluster::kmer::SEED_HASH_VERSION;
 use crate::error::{AppError, ErrorKind, Result};
 use crate::index::bloom::{BloomFilter, BloomMeta};
 use crate::index::codec::simd_dispatch::decode_bp128_simd;
@@ -17,6 +18,8 @@ use crate::simd::SimdBackend;
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SegmentMeta {
     pub version: u32,
+    #[serde(default)]
+    pub seed_hash_version: u32,
     pub segment_id: u32,
     pub db_fingerprint: u64,
     pub db_path: String,
@@ -82,9 +85,7 @@ pub struct SegmentHandle {
 impl SegmentHandle {
     pub fn open(indexdir: &Path, segment_id: u32) -> Result<Self> {
         let dir = segment_dir(indexdir, segment_id);
-        let meta_map = map_readonly(&dir.join("segment_meta.json"))?;
-        let meta: SegmentMeta = serde_json::from_slice(&meta_map)
-            .map_err(|e| AppError::new(ErrorKind::Parse, format!("parse segment meta: {e}")))?;
+        let meta = load_segment_meta(indexdir, segment_id)?;
 
         let keys_map = map_readonly(&dir.join("keys.u64"))?;
         let keys_len = keys_map.len() / 8;
@@ -301,6 +302,23 @@ fn as_u32_slice(map: &Mmap) -> &[u32] {
 
 pub fn segment_dir(indexdir: &Path, segment_id: u32) -> PathBuf {
     indexdir.join(format!("segment_{segment_id:04}"))
+}
+
+pub fn load_segment_meta(indexdir: &Path, segment_id: u32) -> Result<SegmentMeta> {
+    let path = segment_dir(indexdir, segment_id).join("segment_meta.json");
+    let map = map_readonly(&path)?;
+    let meta: SegmentMeta = serde_json::from_slice(&map)
+        .map_err(|e| AppError::new(ErrorKind::Parse, format!("parse {}: {e}", path.display())))?;
+    if meta.seed_hash_version != SEED_HASH_VERSION {
+        return Err(AppError::new(
+            ErrorKind::Unsupported,
+            format!(
+                "segment {segment_id} uses seed hash version {}; rebuild the index from the sequence databases",
+                meta.seed_hash_version
+            ),
+        ));
+    }
+    Ok(meta)
 }
 
 pub fn write_segment_meta(dir: &Path, meta: &SegmentMeta) -> Result<()> {

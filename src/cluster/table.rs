@@ -1,7 +1,7 @@
 use rayon::prelude::*;
 
 use crate::cluster::SeqDb;
-use crate::cluster::kmer::{KmerSeed, SeedScratch, extract_seeds_into};
+use crate::cluster::kmer::{KmerSeed, SeedAlphabet, SeedScratch, extract_seeds_into};
 use crate::profile::{Profiler, WorkCounters};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -26,6 +26,11 @@ impl KmerTable {
         profiler: Option<&Profiler>,
     ) -> Self {
         let n = db.n_seqs();
+        let alphabet = if reduce {
+            SeedAlphabet::Dayhoff6
+        } else {
+            SeedAlphabet::for_db(&db.meta.dbtype)
+        };
         let to_entries = |buf: &[KmerSeed]| -> Vec<KmerEntry> {
             buf.iter()
                 .map(|s| KmerEntry {
@@ -51,7 +56,7 @@ impl KmerTable {
                                 idx as u32,
                                 k,
                                 m,
-                                reduce,
+                                alphabet,
                                 scratch,
                                 buf,
                             );
@@ -71,7 +76,7 @@ impl KmerTable {
                         idx as u32,
                         k,
                         m,
-                        reduce,
+                        alphabet,
                         &mut scratch,
                         &mut buf,
                     );

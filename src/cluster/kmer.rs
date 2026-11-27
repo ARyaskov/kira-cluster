@@ -5,6 +5,41 @@ pub struct KmerSeed {
     pub pos: u32,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SeedAlphabet {
+    Nucleotide,
+    Protein,
+    Dayhoff6,
+}
+
+impl SeedAlphabet {
+    pub fn for_db(dbtype: &str) -> Self {
+        if dbtype == "nucleotide" {
+            Self::Nucleotide
+        } else {
+            Self::Protein
+        }
+    }
+
+    fn encode(self, base: u8) -> Option<u64> {
+        let symbol = base.to_ascii_uppercase();
+        match self {
+            Self::Nucleotide if matches!(symbol, b'A' | b'C' | b'G' | b'T' | b'U') => {
+                Some(u64::from(symbol) + 1)
+            }
+            Self::Protein if symbol.is_ascii_uppercase() && symbol != b'X' => {
+                Some(u64::from(symbol) + 1)
+            }
+            Self::Dayhoff6 if symbol.is_ascii_uppercase() && symbol != b'X' => {
+                Some(u64::from(DAYHOFF6[symbol as usize]) + 1)
+            }
+            _ => None,
+        }
+    }
+}
+
+pub const SEED_HASH_VERSION: u32 = 1;
+
 const ROLL_BASE: u64 = 1_099_511_628_211;
 const ROLL_SEED: u64 = 0x9e3779b97f4a7c15;
 
@@ -20,15 +55,21 @@ pub struct SeedScratch {
 
 /// Exact-alphabet seeds: every residue is its own symbol. Used by the index
 /// build/search path, which relies on exact k-mer identity.
-pub fn extract_seeds(seq: &[u8], seq_id: u32, k: usize, m: usize) -> Vec<KmerSeed> {
+pub fn extract_seeds(
+    seq: &[u8],
+    seq_id: u32,
+    k: usize,
+    m: usize,
+    alphabet: SeedAlphabet,
+) -> Vec<KmerSeed> {
     let mut scratch = SeedScratch::default();
     let mut out = Vec::new();
-    extract_into(seq, seq_id, k, m, None, &mut scratch, &mut out);
+    extract_seeds_into(seq, seq_id, k, m, alphabet, &mut scratch, &mut out);
     out
 }
 
 /// Seed extraction into caller-provided, reusable buffers. `out` is cleared and
-/// filled with the bottom-`m` minimizer seeds. With `reduce`, residues are
+/// filled with the bottom-`m` seeds. With `Dayhoff6`, residues are
 /// mapped to a 6-class Dayhoff grouping (protein clustering) so that
 /// conservative substitutions collide and clustering can surface homologs well
 /// below ~90% identity; otherwise every residue is its own symbol.
@@ -37,20 +78,7 @@ pub fn extract_seeds_into(
     seq_id: u32,
     k: usize,
     m: usize,
-    reduce: bool,
-    scratch: &mut SeedScratch,
-    out: &mut Vec<KmerSeed>,
-) {
-    let table = if reduce { Some(&DAYHOFF6) } else { None };
-    extract_into(seq, seq_id, k, m, table, scratch, out);
-}
-
-fn extract_into(
-    seq: &[u8],
-    seq_id: u32,
-    k: usize,
-    m: usize,
-    reduce: Option<&[u8; 128]>,
+    alphabet: SeedAlphabet,
     scratch: &mut SeedScratch,
     out: &mut Vec<KmerSeed>,
 ) {
@@ -68,10 +96,9 @@ fn extract_into(
 
     invalid_prefix.push(0u32);
     for &b in seq {
-        let up = b.to_ascii_uppercase();
-        let valid = !is_ambiguous(up);
-        vals.push(if valid { symbol_value(up, reduce) } else { 0 });
-        let next = invalid_prefix.last().copied().unwrap_or(0) + u32::from(!valid);
+        let symbol = alphabet.encode(b);
+        vals.push(symbol.unwrap_or_default());
+        let next = invalid_prefix.last().copied().unwrap_or_default() + u32::from(symbol.is_none());
         invalid_prefix.push(next);
     }
 
@@ -80,14 +107,14 @@ fn extract_into(
         pow = pow.wrapping_mul(ROLL_BASE);
     }
 
-    let mut hash = ROLL_SEED;
+    let mut hash = 0u64;
     for &v in &vals[..k] {
         hash = hash.wrapping_mul(ROLL_BASE).wrapping_add(v);
     }
 
     for start in 0..=(vals.len() - k) {
         if invalid_prefix[start + k] == invalid_prefix[start] {
-            candidates.push((mix_hash(hash), start as u32));
+            candidates.push((mix_hash(hash ^ ROLL_SEED), start as u32));
         }
 
         if start + k < vals.len() {
@@ -114,14 +141,6 @@ fn extract_into(
     }
 }
 
-#[inline]
-fn symbol_value(b: u8, reduce: Option<&[u8; 128]>) -> u64 {
-    match reduce {
-        Some(table) => (table[(b & 0x7f) as usize] as u64) + 1,
-        None => (b as u64) + 1,
-    }
-}
-
 fn mix_hash(mut x: u64) -> u64 {
     x ^= x >> 33;
     x = x.wrapping_mul(0xff51afd7ed558ccd);
@@ -130,13 +149,7 @@ fn mix_hash(mut x: u64) -> u64 {
     x ^ (x >> 33)
 }
 
-fn is_ambiguous(b: u8) -> bool {
-    !b.is_ascii_uppercase() || b == b'N' || b == b'X'
-}
-
-/// Dayhoff 6-class reduction. Classes use distinct nonzero codes; unmapped
-/// bytes share an "other" code (they are also excluded by `is_ambiguous` for
-/// X/N, but B/Z/U/O are mapped to their closest class).
+/// Dayhoff classes use distinct nonzero codes, with a separate "other" code.
 const DAYHOFF6: [u8; 128] = build_dayhoff6();
 
 const fn build_dayhoff6() -> [u8; 128] {
@@ -176,13 +189,42 @@ const fn build_dayhoff6() -> [u8; 128] {
 
 #[cfg(test)]
 mod tests {
-    use super::{SeedScratch, extract_seeds, extract_seeds_into};
+    use super::{ROLL_BASE, ROLL_SEED, SeedAlphabet, extract_seeds, mix_hash};
 
-    fn reduced(seq: &[u8], id: u32) -> Vec<super::KmerSeed> {
-        let mut s = SeedScratch::default();
-        let mut out = Vec::new();
-        extract_seeds_into(seq, id, 6, 32, true, &mut s, &mut out);
-        out
+    #[test]
+    fn rolling_hash_matches_direct_windows() {
+        for alphabet in [
+            SeedAlphabet::Protein,
+            SeedAlphabet::Nucleotide,
+            SeedAlphabet::Dayhoff6,
+        ] {
+            let seq = b"AACGTNAACGT";
+            for k in 1..=seq.len() {
+                let seeds = extract_seeds(seq, 0, k, seq.len(), alphabet);
+                let expected: Vec<_> = seq
+                    .windows(k)
+                    .enumerate()
+                    .filter_map(|(pos, window)| {
+                        let hash = window.iter().try_fold(0u64, |hash, &symbol| {
+                            Some(
+                                hash.wrapping_mul(ROLL_BASE)
+                                    .wrapping_add(alphabet.encode(symbol)?),
+                            )
+                        })?;
+                        Some((pos as u32, mix_hash(hash ^ ROLL_SEED)))
+                    })
+                    .collect();
+                assert_eq!(
+                    seeds
+                        .iter()
+                        .map(|seed| (seed.pos, seed.hash))
+                        .collect::<Vec<_>>(),
+                    expected
+                );
+            }
+        }
+        assert_eq!(extract_seeds(b"N", 0, 1, 1, SeedAlphabet::Protein).len(), 1);
+        assert!(extract_seeds(b"N", 0, 1, 1, SeedAlphabet::Nucleotide).is_empty());
     }
 
     #[test]
@@ -192,10 +234,10 @@ mod tests {
         let a = b"MKTAYIAKQRQISFVKSHFSRQDILDLVAA";
         let b = b"MRTAYLAKQRQLSFVKSHFSRQDILDLIAA";
 
-        let exact_a = extract_seeds(a, 0, 6, 32);
-        let exact_b = extract_seeds(b, 1, 6, 32);
-        let reduced_a = reduced(a, 0);
-        let reduced_b = reduced(b, 1);
+        let exact_a = extract_seeds(a, 0, 6, 32, SeedAlphabet::Protein);
+        let exact_b = extract_seeds(b, 1, 6, 32, SeedAlphabet::Protein);
+        let reduced_a = extract_seeds(a, 0, 6, 32, SeedAlphabet::Dayhoff6);
+        let reduced_b = extract_seeds(b, 1, 6, 32, SeedAlphabet::Dayhoff6);
 
         let shared = |xs: &[super::KmerSeed], ys: &[super::KmerSeed]| {
             let set: std::collections::BTreeSet<u64> = xs.iter().map(|s| s.hash).collect();

@@ -122,6 +122,11 @@ KIRA_CLUSTER_BIN=target/release/kira-cluster \
 - `--cov-mode {0,1,2,3}` selects the MMseqs2-style coverage definition:
   `0` bidirectional (default), `1` target, `2` query, `3` target/query length ratio.
 
+## Index upgrades
+
+Indexes created before the position-independent seed hash require a rebuild
+from their sequence databases. The sequence database format is unchanged.
+
 ## Limitations / Experimental
 
 - `serve` is a stub: it binds, answers a single request with a static JSON body,

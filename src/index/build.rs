@@ -3,7 +3,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::cluster::SeqDb;
-use crate::cluster::kmer::extract_seeds;
+use crate::cluster::kmer::{SEED_HASH_VERSION, SeedAlphabet, extract_seeds};
 use crate::error::{AppError, ErrorKind, Result};
 use crate::index::bloom::BloomFilter;
 use crate::index::codec::simd_dispatch::preferred_codec_for_cold;
@@ -96,8 +96,9 @@ fn build_segment_with_global_base(
     let db = SeqDb::load(&cfg.dbdir)?;
     let mut pairs: Vec<(u64, u32)> = Vec::new();
 
+    let alphabet = SeedAlphabet::for_db(&db.meta.dbtype);
     for seq_id in 0..db.n_seqs() as u32 {
-        let seeds = extract_seeds(db.seq(seq_id), seq_id, cfg.k, cfg.m);
+        let seeds = extract_seeds(db.seq(seq_id), seq_id, cfg.k, cfg.m, alphabet);
         for s in seeds {
             pairs.push((s.hash ^ cfg.seed, s.seq_id));
         }
@@ -156,6 +157,7 @@ fn build_segment_with_global_base(
     let db_fp = db_fingerprint(&cfg.dbdir)?;
     let meta = SegmentMeta {
         version: 2,
+        seed_hash_version: SEED_HASH_VERSION,
         segment_id,
         db_fingerprint: db_fp,
         db_path: cfg.dbdir.to_string_lossy().to_string(),
