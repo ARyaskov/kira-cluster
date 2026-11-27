@@ -510,10 +510,6 @@ pub fn run() -> Result<()> {
         Commands::SearchIndex(args) => {
             let handle = IndexHandle::open(&args.indexdir)?;
             require_fixed_policy(resolve_seed_policy_mode(args.seed_policy).as_ref())?;
-            let scoring = match handle.segments.first().map(|s| s.db.meta.dbtype.as_str()) {
-                Some("nucleotide") => ScoringParams::nucleotide_default(),
-                _ => ScoringParams::protein_blosum62(),
-            };
             let params = &handle.manifest.parameters;
             let k = args.k.unwrap_or(params.k);
             let m = args.m.unwrap_or(params.m);
@@ -534,9 +530,8 @@ pub fn run() -> Result<()> {
                 max_seeds_per_query: args.max_seeds_per_query,
                 work_budget: args.work_budget,
                 alignment_cell_budget: args.alignment_cell_budget,
-                scoring,
-                backend,
                 seed: args.seed.unwrap_or(params.seed),
+                ..handle.search_options()
             };
             let output = SearchOutput {
                 fields: args.format_output,

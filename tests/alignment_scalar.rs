@@ -1,12 +1,5 @@
-#[path = "../src/alignment/mod.rs"]
-mod alignment;
-#[path = "../src/error.rs"]
-mod error;
-#[path = "../src/simd/mod.rs"]
-mod simd;
-
-use alignment::gapped_scalar::smith_waterman_gotoh_scalar;
-use alignment::scoring::ScoringParams;
+use kira_cluster::alignment::gapped_scalar::smith_waterman_gotoh_scalar;
+use kira_cluster::alignment::scoring::ScoringParams;
 
 #[test]
 fn scalar_alignment_finds_local_match() {

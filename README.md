@@ -133,6 +133,13 @@ million cells. `--work-budget` caps postings per query across all segments
 per query (default 256,000,000). Posting lists that exceed the remaining budget
 are skipped before decoding. The search summary reports budget-limited queries.
 
+## Rust library
+
+The CLI uses the same library as downstream Rust applications. Use
+`db::SeqDb` to open a database, `index::IndexHandle` to open an index and
+search sequences, and `cluster::run_clustering` to cluster a database. The
+library checks search parameters against the persisted index configuration.
+
 ## Interoperability
 
 Use `easy-cluster --cluster-format mmseqs` for a headerless two-column

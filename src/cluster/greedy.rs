@@ -1,6 +1,7 @@
 use crate::cascade::thresholds_for;
+use crate::cluster::ClusterConfig;
 use crate::cluster::table::KmerTable;
-use crate::cluster::{ClusterConfig, SeqDb};
+use crate::db::SeqDb;
 use crate::error::{AppError, ErrorKind, Result};
 use crate::profile::WorkCounters;
 use crate::scheduler::evaluate_candidates;

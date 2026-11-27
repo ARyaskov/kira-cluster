@@ -1,7 +1,7 @@
 use rayon::prelude::*;
 
-use crate::cluster::SeqDb;
 use crate::cluster::kmer::{KmerSeed, SeedAlphabet, SeedScratch, extract_seeds_into};
+use crate::db::SeqDb;
 use crate::profile::{Profiler, WorkCounters};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

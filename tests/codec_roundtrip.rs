@@ -1,14 +1,4 @@
-#[path = "../src/simd/mod.rs"]
-mod simd;
-
-#[path = "../src/index/codec/mod.rs"]
-pub mod codec;
-
-mod index {
-    pub use super::codec;
-}
-
-use index::codec::{CodecKind, delta_decode, delta_encode};
+use kira_cluster::index::codec::{CodecKind, delta_decode, delta_encode};
 
 #[test]
 fn codecs_roundtrip_delta_postings() {

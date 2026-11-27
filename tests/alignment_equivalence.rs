@@ -1,13 +1,6 @@
-#[path = "../src/alignment/mod.rs"]
-mod alignment;
-#[path = "../src/error.rs"]
-mod error;
-#[path = "../src/simd/mod.rs"]
-mod simd;
-
-use alignment::scoring::ScoringParams;
-use alignment::{AlignmentResult, smith_waterman_gotoh};
-use simd::SimdBackend;
+use kira_cluster::alignment::scoring::ScoringParams;
+use kira_cluster::alignment::{AlignmentResult, smith_waterman_gotoh};
+use kira_cluster::simd::SimdBackend;
 
 #[test]
 fn scalar_and_simd_paths_match() {

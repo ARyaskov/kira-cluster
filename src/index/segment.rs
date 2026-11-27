@@ -3,8 +3,8 @@ use std::path::{Path, PathBuf};
 use memmap2::Mmap;
 use serde::{Deserialize, Serialize};
 
-use crate::cluster::SeqDb;
 use crate::cluster::kmer::SEED_HASH_VERSION;
+use crate::db::SeqDb;
 use crate::error::{AppError, ErrorKind, Result};
 use crate::index::bloom::{BloomFilter, BloomMeta};
 use crate::index::codec::simd_dispatch::decode_bp128_simd;

@@ -1,6 +1,6 @@
 use crate::alignment::scoring::ScoringParams;
 use crate::alignment::{AlignmentResult, SeqId};
-use crate::cluster::SeqDb;
+use crate::db::SeqDb;
 use crate::error::{AppError, ErrorKind, Result};
 
 #[cfg(feature = "cuda")]

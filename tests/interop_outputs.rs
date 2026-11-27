@@ -56,6 +56,14 @@ fn exports_named_clusters_and_alignment_coordinates() {
     );
 
     run(&["build-index", "--k", "7", "--m", "50"], &[&db, &idx]);
+    let handle = kira_cluster::index::IndexHandle::open(&idx).unwrap();
+    let mut opts = handle.search_options();
+    assert_eq!((opts.k, opts.m), (7, 50));
+    let from_library = handle.search(b"VWINGLMGACSFCEAPSVWQ", &opts).unwrap();
+    assert_eq!(from_library[0].target_name, "member tag");
+    opts.k += 1;
+    assert!(handle.search(b"VWINGLMGACSFCEAPSVWQ", &opts).is_err());
+
     run(
         &[
             "search-index",

@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use crate::cluster::SeqDb;
+use crate::db::SeqDb;
 use crate::error::{AppError, ErrorKind, Result};
 use crate::index::build::{BuildIndexConfig, publish_segment};
 use crate::index::manifest::{

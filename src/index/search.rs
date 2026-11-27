@@ -87,38 +87,37 @@ impl SearchStats {
     }
 }
 
-/// Verify that the search-time k/seed match what the index was built with.
-/// A mismatch otherwise produces a silently empty result file: the probe key is
-/// `hash ^ seed` over k-mers of length k, so any divergence misses every key.
-fn validate_search_opts(handle: &IndexHandle, opts: &SearchOpts) -> Result<()> {
-    for seg in &handle.segments {
-        if opts.k != seg.meta.k {
+pub(crate) fn validate_search_opts(handle: &IndexHandle, opts: &SearchOpts) -> Result<()> {
+    let expected = handle.parameters();
+    for (name, actual, stored) in [
+        ("k", opts.k as u64, expected.k as u64),
+        ("m", opts.m as u64, expected.m as u64),
+        ("seed", opts.seed, expected.seed),
+    ] {
+        if actual != stored {
             return Err(AppError::new(
                 ErrorKind::Validation,
-                format!(
-                    "search --k {} does not match index k {} (segment {}); rebuild the index or pass --k {}",
-                    opts.k, seg.meta.k, seg.meta.segment_id, seg.meta.k
-                ),
+                format!("search --{name} {actual} does not match index {name} {stored}"),
             ));
         }
-        if opts.seed != seg.meta.seed {
+    }
+    for (name, value) in [
+        ("min-seq-id", opts.min_identity),
+        ("cov", opts.min_coverage),
+        ("prune-df-quantile", opts.prune_df_quantile),
+    ] {
+        if !(0.0..=1.0).contains(&value) {
             return Err(AppError::new(
                 ErrorKind::Validation,
-                format!(
-                    "search --seed {} does not match index seed {} (segment {}); pass --seed {}",
-                    opts.seed, seg.meta.seed, seg.meta.segment_id, seg.meta.seed
-                ),
+                format!("--{name} must be within 0..1"),
             ));
         }
-        if opts.m != seg.meta.m {
-            return Err(AppError::new(
-                ErrorKind::Validation,
-                format!(
-                    "search --m {} does not match index m {} (segment {})",
-                    opts.m, seg.meta.m, seg.meta.segment_id
-                ),
-            ));
-        }
+    }
+    if opts.cov_mode > 3 {
+        return Err(AppError::new(
+            ErrorKind::Validation,
+            "--cov-mode must be one of 0,1,2,3",
+        ));
     }
     Ok(())
 }
@@ -159,7 +158,7 @@ pub fn search_index(
     Ok(stats)
 }
 
-pub fn search_query_sequence(
+pub(crate) fn search_query_sequence(
     segments: &[SegmentHandle],
     query: &[u8],
     opts: &SearchOpts,

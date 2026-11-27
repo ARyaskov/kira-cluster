@@ -7,7 +7,6 @@ pub mod gapped_avx2;
 pub mod gapped_neon;
 pub mod gapped_scalar;
 mod gapped_simd;
-pub mod gpu;
 pub mod scoring;
 
 pub type SeqId = u32;

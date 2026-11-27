@@ -2,8 +2,8 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use crate::cluster::SeqDb;
 use crate::cluster::kmer::{SEED_HASH_VERSION, SeedAlphabet, extract_seeds};
+use crate::db::SeqDb;
 use crate::error::{AppError, ErrorKind, Result};
 use crate::index::bloom::BloomFilter;
 use crate::index::codec::simd_dispatch::preferred_codec_for_cold;

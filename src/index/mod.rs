@@ -1,8 +1,11 @@
 use std::path::Path;
 
+use crate::alignment::scoring::ScoringParams;
 use crate::error::{AppError, ErrorKind, Result};
 use crate::index::manifest::Manifest;
-use crate::index::search::{Hit, SearchOpts, search_query_sequence};
+use crate::index::search::{
+    Hit, SearchAlignment, SearchOpts, search_query_sequence, validate_search_opts,
+};
 
 pub mod bloom;
 pub mod build;
@@ -21,8 +24,8 @@ pub mod tune;
 pub mod update;
 
 pub struct IndexHandle {
-    pub manifest: Manifest,
-    pub segments: Vec<segment::SegmentHandle>,
+    pub(crate) manifest: Manifest,
+    pub(crate) segments: Vec<segment::SegmentHandle>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -64,10 +67,43 @@ impl IndexHandle {
         Ok(Self { manifest, segments })
     }
 
-    pub fn search(&self, query: &[u8], opts: &SearchOpts) -> Vec<Hit> {
+    pub fn parameters(&self) -> &manifest::IndexParameters {
+        &self.manifest.parameters
+    }
+
+    pub fn search_options(&self) -> SearchOpts {
+        let parameters = self.parameters();
+        let scoring = if parameters.dbtype == "nucleotide" {
+            ScoringParams::nucleotide_default()
+        } else {
+            ScoringParams::protein_blosum62()
+        };
+        SearchOpts {
+            k: parameters.k,
+            m: parameters.m,
+            seed: parameters.seed,
+            top_k: 10,
+            min_seed_hits: 1,
+            min_identity: 0.9,
+            min_coverage: 0.8,
+            cov_mode: 0,
+            alignment_mode: SearchAlignment::Fast,
+            max_df: None,
+            prune_df_quantile: 0.9,
+            max_seeds_per_query: 128,
+            work_budget: 1_000_000,
+            alignment_cell_budget: 256_000_000,
+            scoring,
+            backend: crate::simd::active_backend(),
+        }
+    }
+
+    /// Search a single sequence using the same parameter validation as the CLI.
+    pub fn search(&self, query: &[u8], opts: &SearchOpts) -> Result<Vec<Hit>> {
+        validate_search_opts(self, opts)?;
         let mut hits = Vec::new();
         search_query_sequence(&self.segments, query, opts, &mut hits);
-        hits
+        Ok(hits)
     }
 
     pub fn resolve_global_seq_id(&self, global_id: u64) -> Option<ResolvedSeqId<'_>> {

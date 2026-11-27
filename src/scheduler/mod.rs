@@ -4,12 +4,10 @@ use crate::alignment::AlignmentResult;
 use crate::alignment::banded::smith_waterman_gotoh_banded_tb;
 use crate::alignment::farrar::sw_score;
 use crate::cascade::{CascadeLevel, CascadeThresholds};
+use crate::cluster::ClusterConfig;
 use crate::cluster::filter::{coverage_prefilter, coverage_satisfied, ungapped_filter};
-use crate::cluster::{ClusterConfig, SeqDb};
+use crate::db::SeqDb;
 use crate::gpu::{GpuConfig, align_pairs_on_gpu};
-use crate::scheduler::batch::build_batches;
-
-pub mod batch;
 
 #[derive(Debug, Clone, Copy)]
 pub struct PairDecision {
@@ -213,8 +211,4 @@ fn run_gapped_stage(
 /// sequences get a band >= their length, i.e. a full alignment.
 fn band_half_width(la: usize, lb: usize) -> usize {
     (la.max(lb) / 4).max(64)
-}
-
-pub fn gpu_batches_for_pairs(pairs: &[(u32, u32)], cfg: &ClusterConfig) -> Vec<batch::GpuBatch> {
-    build_batches(pairs, &cfg.scoring, cfg.batch_size)
 }

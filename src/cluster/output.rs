@@ -2,8 +2,8 @@ use std::collections::BTreeSet;
 use std::io::Write;
 use std::path::Path;
 
-use crate::cluster::SeqDb;
 use crate::cluster::greedy::ClusterResult;
+use crate::db::SeqDb;
 use crate::error::{AppError, ErrorKind, Result};
 use crate::io::atomic::write_atomic_with;
 use crate::io::tsv::{EscapedField, sequence_id};
