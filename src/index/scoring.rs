@@ -1,57 +1,54 @@
-use crate::alignment::scoring::ScoringParams;
+use crate::alignment::AlignmentResult;
+use crate::alignment::gapped_scalar::smith_waterman_gotoh_scalar;
 use crate::alignment::smith_waterman_gotoh;
-use crate::cluster::filter::{hamming_filter, ungapped_filter};
-use crate::simd::SimdBackend;
+use crate::cluster::filter::{coverage_satisfied, ungapped_filter};
+use crate::index::search::{SearchAlignment, SearchOpts};
+
+pub(crate) const MAX_ALIGNMENT_CELLS: u64 = 16_000_000;
 
 #[derive(Debug, Clone, Copy)]
 pub struct CandidateScore {
-    pub score: i32,
+    pub alignment: AlignmentResult,
     pub identity: f32,
-    pub coverage: f32,
+    pub query_coverage: f32,
+    pub target_coverage: f32,
 }
 
-pub fn score_candidate(
-    query: &[u8],
-    target: &[u8],
-    seeds_hit: u32,
-    min_identity: f32,
-    min_coverage: f32,
-    scoring: &ScoringParams,
-    backend: SimdBackend,
-) -> Option<CandidateScore> {
-    let overlap = query.len().min(target.len()) as f32;
-    let allowed = ((1.0 - min_identity) * overlap).floor().max(0.0) as u32;
-
-    if !hamming_filter(query, target, allowed + 16, backend) {
-        return None;
-    }
-    if !ungapped_filter(
-        query,
-        target,
-        (min_identity * 0.9).clamp(0.0, 1.0),
-        (min_coverage * 0.8).clamp(0.0, 1.0),
-        backend,
-    ) {
+pub fn score_candidate(query: &[u8], target: &[u8], opts: &SearchOpts) -> Option<CandidateScore> {
+    let cells = (query.len() as u64).saturating_mul(target.len() as u64);
+    if cells == 0 || cells > MAX_ALIGNMENT_CELLS {
         return None;
     }
 
-    let aln = smith_waterman_gotoh(query, target, scoring, backend);
-    if aln.aligned_len == 0 {
+    let alignment = match opts.alignment_mode {
+        SearchAlignment::Fast => {
+            if !ungapped_filter(query, target, opts.min_identity * 0.9, 0.0, opts.backend) {
+                return None;
+            }
+            smith_waterman_gotoh(query, target, &opts.scoring, opts.backend)
+        }
+        SearchAlignment::Sensitive => smith_waterman_gotoh_scalar(query, target, &opts.scoring),
+    };
+    let identity = alignment.identity();
+    let query_coverage = alignment.query.fraction(query.len());
+    let target_coverage = alignment.target.fraction(target.len());
+    if alignment.aligned_len == 0
+        || identity < opts.min_identity
+        || !coverage_satisfied(
+            query_coverage,
+            target_coverage,
+            query.len(),
+            target.len(),
+            opts.min_coverage,
+            opts.cov_mode,
+        )
+    {
         return None;
     }
-
-    let identity = aln.identity();
-    let coverage = aln
-        .query
-        .fraction(query.len())
-        .min(aln.target.fraction(target.len()));
-    if identity < min_identity || coverage < min_coverage {
-        return None;
-    }
-
     Some(CandidateScore {
-        score: aln.score + (seeds_hit as i32) * 4,
+        alignment,
         identity,
-        coverage,
+        query_coverage,
+        target_coverage,
     })
 }

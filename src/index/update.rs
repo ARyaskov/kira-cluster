@@ -7,6 +7,7 @@ use crate::index::manifest::{
     ManifestSegment, load_manifest, lock_index_writer, next_segment_id, save_manifest,
 };
 use crate::index::segment::load_segment_meta;
+use crate::index::tune::seed_policy::require_fixed_policy;
 
 pub fn update_index(
     indexdir: &Path,
@@ -15,6 +16,7 @@ pub fn update_index(
     m: Option<usize>,
     seed: Option<u64>,
 ) -> Result<u32> {
+    require_fixed_policy(cfg.seed_policy_mode.as_ref())?;
     let _lock = lock_index_writer(indexdir)?;
     let mut manifest = load_manifest(indexdir)?;
     cfg.indexdir = indexdir.to_owned();

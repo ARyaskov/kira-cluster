@@ -196,8 +196,12 @@ pub struct SearchIndexArgs {
     pub min_seed_hits: u32,
     #[arg(long, default_value_t = 0.9)]
     pub min_seq_id: f32,
-    #[arg(long, default_value_t = 0.8)]
+    #[arg(short = 'c', long, default_value_t = 0.8)]
     pub cov: f32,
+    #[arg(long, default_value_t = 0, value_parser = clap::value_parser!(u8).range(0..=3))]
+    pub cov_mode: u8,
+    #[arg(long, value_enum, default_value = "fast")]
+    pub alignment_mode: AlignmentModeArg,
     #[arg(long)]
     pub max_df: Option<u32>,
     #[arg(long, default_value_t = 0.90)]
@@ -208,8 +212,6 @@ pub struct SearchIndexArgs {
     pub work_budget: Option<u64>,
     #[arg(long, value_enum)]
     pub seed_policy: Option<SeedPolicyArg>,
-    #[arg(long)]
-    pub k_mer_size_set: Option<String>,
     #[arg(long)]
     pub seed: Option<u64>,
 }

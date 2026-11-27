@@ -7,7 +7,9 @@ use crate::index::learned::PgmIndexV2;
 use crate::index::manifest::{load_manifest, lock_index_writer};
 use crate::index::segment::{SegmentHandle, segment_dir};
 use crate::index::tune::pruning::{SegmentStats, write_segment_stats};
-use crate::index::tune::seed_policy::{SeedPolicy, choose_default_policy, write_seed_policy};
+use crate::index::tune::seed_policy::{
+    SeedPolicy, SeedPolicyMode, require_fixed_policy, write_seed_policy,
+};
 
 pub mod pruning;
 pub mod seed_policy;
@@ -16,7 +18,7 @@ pub mod seed_policy;
 pub struct TuneConfig {
     pub indexdir: PathBuf,
     pub pgm_epsilon: usize,
-    pub seed_policy_mode: Option<String>,
+    pub seed_policy_mode: Option<SeedPolicyMode>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -27,6 +29,7 @@ pub struct TuneMeta {
 }
 
 pub fn tune_index(cfg: &TuneConfig) -> Result<()> {
+    require_fixed_policy(cfg.seed_policy_mode.as_ref())?;
     let _lock = lock_index_writer(&cfg.indexdir)?;
     let manifest = load_manifest(&cfg.indexdir)?;
 
@@ -43,17 +46,8 @@ pub fn tune_index(cfg: &TuneConfig) -> Result<()> {
         write_segment_stats(&dir, &stats)?;
     }
 
-    let policy = if let Some(mode) = &cfg.seed_policy_mode {
-        SeedPolicy::from_mode_str(mode).ok_or_else(|| {
-            AppError::new(
-                ErrorKind::Validation,
-                format!("invalid seed policy mode: {mode}"),
-            )
-        })?
-    } else {
-        choose_default_policy()
-    };
-    write_seed_policy(&cfg.indexdir, &policy)?;
+    let params = &manifest.parameters;
+    write_seed_policy(&cfg.indexdir, &SeedPolicy::fixed(params.k, params.m))?;
 
     let meta = TuneMeta {
         version: 1,

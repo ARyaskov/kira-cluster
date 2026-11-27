@@ -17,9 +17,9 @@ use crate::gpu::{GpuBackend, is_backend_available};
 use crate::index::IndexHandle;
 use crate::index::build::{BuildIndexConfig, build_fresh_index};
 use crate::index::index_info::print_index_info;
-use crate::index::search::{SearchOpts, search_index};
+use crate::index::search::{SearchAlignment, SearchOpts, search_index};
 use crate::index::tier::HotMode;
-use crate::index::tune::seed_policy::SeedPolicyMode;
+use crate::index::tune::seed_policy::{SeedPolicyMode, require_fixed_policy};
 use crate::index::tune::{TuneConfig, tune_index};
 use crate::index::update::update_index;
 use crate::profile::Profiler;
@@ -503,12 +503,7 @@ pub fn run() -> Result<()> {
         }
         Commands::SearchIndex(args) => {
             let handle = IndexHandle::open(&args.indexdir)?;
-            if matches!(args.seed_policy, Some(SeedPolicyArg::Syncmer)) {
-                eprintln!(
-                    "WARN {} UNIMPLEMENTED_FLAG --seed-policy syncmer",
-                    WARN_UNIMPLEMENTED
-                );
-            }
+            require_fixed_policy(resolve_seed_policy_mode(args.seed_policy).as_ref())?;
             let scoring = match handle.segments.first().map(|s| s.db.meta.dbtype.as_str()) {
                 Some("nucleotide") => ScoringParams::nucleotide_default(),
                 _ => ScoringParams::protein_blosum62(),
@@ -523,6 +518,11 @@ pub fn run() -> Result<()> {
                 min_seed_hits: args.min_seed_hits,
                 min_identity: args.min_seq_id,
                 min_coverage: args.cov,
+                cov_mode: args.cov_mode,
+                alignment_mode: match args.alignment_mode {
+                    AlignmentModeArg::Fast => SearchAlignment::Fast,
+                    AlignmentModeArg::Sensitive => SearchAlignment::Sensitive,
+                },
                 max_df: args.max_df,
                 prune_df_quantile: args.prune_df_quantile,
                 max_seeds_per_query: args.max_seeds_per_query,
@@ -530,21 +530,6 @@ pub fn run() -> Result<()> {
                 scoring,
                 backend,
                 seed: args.seed.unwrap_or(params.seed),
-                seed_policy: resolve_seed_policy_mode(args.seed_policy)
-                    .map(|mode| crate::index::tune::seed_policy::SeedPolicy {
-                        mode,
-                        k_values: vec![
-                            k.saturating_sub(1) as u32,
-                            k as u32,
-                            k.saturating_add(1) as u32,
-                        ],
-                        m: m as u32,
-                        rules: crate::index::tune::seed_policy::SeedPolicyRules {
-                            short_query_use_k: k.saturating_sub(1) as u32,
-                            long_query_use_k: k as u32,
-                        },
-                    })
-                    .or_else(|| handle.seed_policy.clone()),
             };
             let stats = search_index(&handle, &args.query_fasta, &args.out_tsv, &opts)?;
             eprintln!(
@@ -576,23 +561,11 @@ pub fn run() -> Result<()> {
             )?;
             Ok(())
         }
-        Commands::TuneIndex(args) => {
-            if matches!(args.seed_policy, Some(SeedPolicyArg::Syncmer)) {
-                eprintln!(
-                    "WARN {} UNIMPLEMENTED_FLAG --seed-policy syncmer",
-                    WARN_UNIMPLEMENTED
-                );
-            }
-            tune_index(&TuneConfig {
-                indexdir: args.indexdir,
-                pgm_epsilon: args.pgm_epsilon,
-                seed_policy_mode: resolve_seed_policy_mode(args.seed_policy).map(|m| match m {
-                    SeedPolicyMode::FixedK => "fixed_k".to_string(),
-                    SeedPolicyMode::VariableK => "variable_k".to_string(),
-                    SeedPolicyMode::Syncmer => "syncmer".to_string(),
-                }),
-            })
-        }
+        Commands::TuneIndex(args) => tune_index(&TuneConfig {
+            indexdir: args.indexdir,
+            pgm_epsilon: args.pgm_epsilon,
+            seed_policy_mode: resolve_seed_policy_mode(args.seed_policy),
+        }),
         Commands::IndexInfo(args) => {
             print_index_info(&args.indexdir)?;
             Ok(())

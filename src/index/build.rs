@@ -16,7 +16,9 @@ use crate::index::manifest::{
 use crate::index::segment::{SegmentMeta, segment_dir, write_codec_meta, write_segment_meta};
 use crate::index::tier::{HotMode, TierAssignment, assign_tiers};
 use crate::index::tune::pruning::{SegmentStats, write_segment_stats};
-use crate::index::tune::seed_policy::{SeedPolicy, SeedPolicyMode, write_seed_policy};
+use crate::index::tune::seed_policy::{
+    SeedPolicy, SeedPolicyMode, require_fixed_policy, write_seed_policy,
+};
 use crate::io::atomic::write_atomic;
 
 #[derive(Debug, Clone)]
@@ -34,6 +36,7 @@ pub struct BuildIndexConfig {
 }
 
 pub fn build_fresh_index(cfg: &BuildIndexConfig) -> Result<u32> {
+    require_fixed_policy(cfg.seed_policy_mode.as_ref())?;
     let _lock = lock_index_writer(&cfg.indexdir)?;
     if manifest_path(&cfg.indexdir).try_exists()? {
         return Err(AppError::new(
@@ -44,25 +47,7 @@ pub fn build_fresh_index(cfg: &BuildIndexConfig) -> Result<u32> {
     let db = SeqDb::load(&cfg.dbdir)?;
     let id = next_segment_id(&cfg.indexdir, &[])?;
     publish_segment(cfg, &db, id, 0)?;
-    write_seed_policy(
-        &cfg.indexdir,
-        &SeedPolicy {
-            mode: cfg
-                .seed_policy_mode
-                .clone()
-                .unwrap_or(SeedPolicyMode::FixedK),
-            k_values: vec![
-                (cfg.k.saturating_sub(1)) as u32,
-                cfg.k as u32,
-                cfg.k.saturating_add(1) as u32,
-            ],
-            m: cfg.m as u32,
-            rules: crate::index::tune::seed_policy::SeedPolicyRules {
-                short_query_use_k: cfg.k.saturating_sub(1) as u32,
-                long_query_use_k: cfg.k as u32,
-            },
-        },
-    )?;
+    write_seed_policy(&cfg.indexdir, &SeedPolicy::fixed(cfg.k, cfg.m))?;
     let manifest = Manifest {
         version: MANIFEST_VERSION,
         index_name: "kira-index".to_string(),

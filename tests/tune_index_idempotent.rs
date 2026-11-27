@@ -35,7 +35,7 @@ fn tune_index_is_idempotent() {
                 "--pgm-epsilon",
                 "64",
                 "--seed-policy",
-                "variable-k",
+                "fixed-k",
             ])
             .status()
             .unwrap()
@@ -55,4 +55,16 @@ fn tune_index_is_idempotent() {
     assert_eq!(a_meta, b_meta);
     assert_eq!(a_seed, b_seed);
     assert_eq!(a_pgm, b_pgm);
+    let unsupported = Command::new(bin())
+        .args([
+            "tune-index",
+            idx.to_str().unwrap(),
+            "--seed-policy",
+            "variable-k",
+        ])
+        .output()
+        .unwrap();
+    assert!(!unsupported.status.success());
+    assert!(String::from_utf8_lossy(&unsupported.stderr).contains("single-k index"));
+    assert_eq!(std::fs::read(idx.join("seed_policy.json")).unwrap(), b_seed);
 }

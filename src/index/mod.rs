@@ -3,7 +3,6 @@ use std::path::Path;
 use crate::error::{AppError, ErrorKind, Result};
 use crate::index::manifest::Manifest;
 use crate::index::search::{Hit, SearchOpts, search_query_sequence};
-use crate::index::tune::seed_policy::{SeedPolicy, load_seed_policy};
 
 pub mod bloom;
 pub mod build;
@@ -23,7 +22,6 @@ pub mod update;
 pub struct IndexHandle {
     pub manifest: Manifest,
     pub segments: Vec<segment::SegmentHandle>,
-    pub seed_policy: Option<SeedPolicy>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -62,12 +60,7 @@ impl IndexHandle {
                 })?;
             segments.push(handle);
         }
-        let seed_policy = load_seed_policy(indexdir)?;
-        Ok(Self {
-            manifest,
-            segments,
-            seed_policy,
-        })
+        Ok(Self { manifest, segments })
     }
 
     pub fn search(&self, query: &[u8], opts: &SearchOpts) -> Vec<Hit> {

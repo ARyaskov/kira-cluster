@@ -60,3 +60,70 @@ fn index_search_returns_expected_top_hit() {
     assert_eq!(cols[0], "q1");
     assert_eq!(cols[1], "0");
 }
+
+#[test]
+fn sensitive_search_finds_a_shifted_subsequence() {
+    let base = std::env::temp_dir().join("kira_cluster_shifted_search");
+    if base.exists() {
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+    std::fs::create_dir_all(&base).unwrap();
+    let input = base.join("targets.fa");
+    let query = base.join("queries.fa");
+    let db = base.join("db");
+    let idx = base.join("idx");
+    let hits = base.join("hits.tsv");
+    std::fs::write(&input, b">target\nPPQVWINGLMGACSFCEAPSVWQ\n").unwrap();
+    std::fs::write(&query, b">q\nVWINGLMGACSFCEAPSVWQ\n").unwrap();
+    assert!(
+        Command::new(bin())
+            .arg("createdb")
+            .arg(&input)
+            .arg(&db)
+            .args(["--dbtype", "protein"])
+            .status()
+            .unwrap()
+            .success()
+    );
+    assert!(
+        Command::new(bin())
+            .arg("build-index")
+            .arg(&db)
+            .arg(&idx)
+            .args(["--k", "7", "--m", "50"])
+            .status()
+            .unwrap()
+            .success()
+    );
+    let search = |mode: &str| {
+        let out = Command::new(bin())
+            .arg("search-index")
+            .arg(&idx)
+            .arg(&query)
+            .arg(&hits)
+            .args([
+                "--alignment-mode",
+                mode,
+                "--min-seq-id",
+                "0.95",
+                "-c",
+                "0.95",
+                "--cov-mode",
+                "2",
+            ])
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        std::fs::read_to_string(&hits).unwrap()
+    };
+    assert!(search("fast").is_empty());
+    let hits = search("sensitive");
+    let columns: Vec<_> = hits.trim_end().split('\t').collect();
+    assert_eq!(columns[0], "q");
+    assert_eq!(columns[3], "1.000000");
+    assert_eq!(columns[8], "target");
+}

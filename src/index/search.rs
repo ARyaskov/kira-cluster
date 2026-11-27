@@ -8,10 +8,15 @@ use crate::index::IndexHandle;
 use crate::index::df::idf;
 use crate::index::scoring::score_candidate;
 use crate::index::segment::SegmentHandle;
-use crate::index::tune::seed_policy::{SeedPolicy, choose_k_for_query};
 use crate::io::atomic::write_atomic_with;
 use crate::seq::fasta;
 use crate::simd::SimdBackend;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SearchAlignment {
+    Fast,
+    Sensitive,
+}
 
 #[derive(Debug, Clone)]
 pub struct SearchOpts {
@@ -21,6 +26,8 @@ pub struct SearchOpts {
     pub min_seed_hits: u32,
     pub min_identity: f32,
     pub min_coverage: f32,
+    pub cov_mode: u8,
+    pub alignment_mode: SearchAlignment,
     pub max_df: Option<u32>,
     pub prune_df_quantile: f32,
     pub max_seeds_per_query: u32,
@@ -28,7 +35,6 @@ pub struct SearchOpts {
     pub scoring: ScoringParams,
     pub backend: SimdBackend,
     pub seed: u64,
-    pub seed_policy: Option<SeedPolicy>,
 }
 
 #[derive(Debug, Clone)]
@@ -149,13 +155,7 @@ pub fn search_query_sequence(
     opts: &SearchOpts,
     out_hits: &mut Vec<Hit>,
 ) {
-    let effective_k = opts
-        .seed_policy
-        .as_ref()
-        .map(|p| choose_k_for_query(p, opts.k, query))
-        .unwrap_or(opts.k)
-        .max(1);
-
+    let effective_k = opts.k;
     let Some(first_segment) = segments.first() else {
         return;
     };
@@ -233,16 +233,12 @@ pub fn search_query_sequence(
             if seeds_hit < opts.min_seed_hits {
                 continue;
             }
-            if let Some(sc) = score_candidate(
-                query,
-                seg.db.seq(seq_id),
-                seeds_hit,
-                opts.min_identity,
-                opts.min_coverage,
-                &opts.scoring,
-                opts.backend,
-            ) {
-                let final_score = sc.score + seed_weight / 256;
+            if let Some(sc) = score_candidate(query, seg.db.seq(seq_id), opts) {
+                let final_score = sc
+                    .alignment
+                    .score
+                    .saturating_add((seeds_hit as i32).saturating_mul(4))
+                    .saturating_add(seed_weight / 256);
                 let target = seg.seq_ref(seq_id);
                 let explain = format!(
                     "k={};keys={:x?};count={};w={}",
@@ -255,7 +251,7 @@ pub fn search_query_sequence(
                     local_id: target.local_id,
                     score: final_score,
                     identity: sc.identity,
-                    coverage: sc.coverage,
+                    coverage: sc.query_coverage.min(sc.target_coverage),
                     seeds_hit,
                     segment_id: seg.meta.segment_id,
                     explain,

@@ -39,7 +39,7 @@ The project contract is MMseqs2-like approximate high-throughput clustering:
 - `serve <indexdir>` (HTTP stub + core API)
 - `kira_kv_engine` PGM key lookup (`kv_pgm.bin`) per segment
 - Adaptive query-time pruning (`--prune-df-quantile`, `--max-seeds-per-query`, `--work-budget`)
-- Seed policy metadata (`seed_policy.json`) with deterministic variable-k mode
+- Fixed-k seed policy metadata (`seed_policy.json`)
 - Adaptive cascade levels: `--cascade-level <fast|medium|sensitive|ultra>`
 - Batch scheduler: `--batch-size`, `--gpu-memory-limit`, `--cpu-threads`
 - Sensitive alignment controls: `--alignment-mode`, `--sensitivity`, `--gap-open`, `--gap-extend`
@@ -64,7 +64,7 @@ cargo run -- easy-cluster tests/data/cluster_small.fasta target/tmp/result targe
 cargo run -- easy-cluster tests/data/cluster_sensitive.fasta target/tmp/result target/tmp/tmp --alignment-mode sensitive
 cargo run -- easy-cluster tests/data/cluster_small.fasta target/tmp/result target/tmp/tmp --cascade-level ultra --batch-size 2048
 cargo run -- build-index target/tmp/db target/tmp/index --k 5 --m 8
-cargo run -- tune-index target/tmp/index --pgm-epsilon 64 --seed-policy variable-k
+cargo run -- tune-index target/tmp/index --pgm-epsilon 64 --seed-policy fixed-k
 cargo run -- search-index target/tmp/index tests/data/index_query.fasta target/tmp/hits.tsv --k 5 --m 8 --top-k 10 --prune-df-quantile 0.9 --max-seeds-per-query 128
 cargo run -- update-index target/tmp/index target/tmp/db2 --k 5 --m 8
 cargo bench --bench tool_compare -- tests/data/cluster_small.fasta target/bench-tools
@@ -124,6 +124,12 @@ KIRA_CLUSTER_BIN=target/release/kira-cluster \
   In clustering the query is the representative and the target is the member.
   Coverage uses the aligned span on each input, and `-c` is an alias for `--cov`.
 
+For indexed searches with offsets or indels, pass
+`search-index --alignment-mode sensitive` to align seed-selected candidates
+without the positional identity filter. Use `--cov-mode 1` for target coverage
+or `--cov-mode 2` for query coverage. Indexed pair alignment is capped at 16
+million cells.
+
 ## Index upgrades
 
 Indexes created before the position-independent seed hash require a rebuild
@@ -133,7 +139,7 @@ from their sequence databases. The sequence database format is unchanged.
 
 - `serve` is a stub: it binds, answers a single request with a static JSON body,
   and exits. It is not a production server.
-- `--seed-policy syncmer` is not implemented and emits `UNIMPLEMENTED_FLAG`.
+- Single-k indexes reject `--seed-policy variable-k` and `--seed-policy syncmer`.
 - GPU (`--gpu --gpu-backend cuda`) is feature-gated (`--features cuda`) and falls
   back to CPU with a deterministic `KW2001 GPU_BACKEND_UNAVAILABLE_FALLBACK`
   warning when unavailable. CUDA screens flat-matrix pairs by score and the CPU
