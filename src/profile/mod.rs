@@ -39,19 +39,10 @@ impl WorkCounters {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 struct ProfileState {
     stage_timings_ns: BTreeMap<&'static str, u128>,
     counters: WorkCounters,
-}
-
-impl Default for ProfileState {
-    fn default() -> Self {
-        Self {
-            stage_timings_ns: BTreeMap::new(),
-            counters: WorkCounters::default(),
-        }
-    }
 }
 
 #[derive(Debug)]

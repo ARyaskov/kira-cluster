@@ -90,13 +90,13 @@ pub fn run_createdb(cfg: &CreateDbConfig) -> Result<DbMeta> {
         let len_u32 = u32::try_from(seq.len())
             .map_err(|_| AppError::new(ErrorKind::Validation, "sequence length exceeds u32"))?;
 
-        if let Some(limit) = cfg.max_seq_len {
-            if len_u32 > limit {
-                return Err(AppError::new(
-                    ErrorKind::Validation,
-                    format!("sequence '{name}' exceeds max length {limit}"),
-                ));
-            }
+        if let Some(limit) = cfg.max_seq_len
+            && len_u32 > limit
+        {
+            return Err(AppError::new(
+                ErrorKind::Validation,
+                format!("sequence '{name}' exceeds max length {limit}"),
+            ));
         }
 
         validate_seq(&seq, cfg.dbtype)?;

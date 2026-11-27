@@ -40,9 +40,8 @@ fn pgm_files_are_deterministic() {
         );
     }
 
-    for name in ["segment_0000/kv_pgm.bin"] {
-        let a = std::fs::read(idx_a.join(name)).unwrap();
-        let b = std::fs::read(idx_b.join(name)).unwrap();
-        assert_eq!(a, b, "mismatch for {name}");
-    }
+    let name = "segment_0000/kv_pgm.bin";
+    let a = std::fs::read(idx_a.join(name)).unwrap();
+    let b = std::fs::read(idx_b.join(name)).unwrap();
+    assert_eq!(a, b, "mismatch for {name}");
 }

@@ -7,10 +7,10 @@ fn bin() -> String {
 fn dir_size(path: &std::path::Path) -> u64 {
     let mut total = 0u64;
     for e in walkdir(path) {
-        if let Ok(m) = std::fs::metadata(&e) {
-            if m.is_file() {
-                total += m.len();
-            }
+        if let Ok(m) = std::fs::metadata(&e)
+            && m.is_file()
+        {
+            total += m.len();
         }
     }
     total

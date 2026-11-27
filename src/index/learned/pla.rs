@@ -13,13 +13,13 @@ pub fn sample_points(keys: &[u64], stride: usize) -> Vec<PlaPoint> {
             pos: i as u32,
         });
     }
-    if let Some((&last, idx)) = keys.last().map(|v| (v, keys.len() - 1)) {
-        if out.last().map(|p| p.key) != Some(last) {
-            out.push(PlaPoint {
-                key: last,
-                pos: idx as u32,
-            });
-        }
+    if let Some((&last, idx)) = keys.last().map(|v| (v, keys.len() - 1))
+        && out.last().map(|p| p.key) != Some(last)
+    {
+        out.push(PlaPoint {
+            key: last,
+            pos: idx as u32,
+        });
     }
     out
 }

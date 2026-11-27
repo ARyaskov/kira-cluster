@@ -50,69 +50,69 @@ fn validate_common(opts: &CommonOpts) -> Result<Vec<String>> {
             "--threads must be >= 1",
         ));
     }
-    if let Some(v) = opts.min_seq_id {
-        if !(0.0..=1.0).contains(&v) {
-            return Err(AppError::new(
-                ErrorKind::Validation,
-                "--min-seq-id must be within 0..1",
-            ));
-        }
+    if let Some(v) = opts.min_seq_id
+        && !(0.0..=1.0).contains(&v)
+    {
+        return Err(AppError::new(
+            ErrorKind::Validation,
+            "--min-seq-id must be within 0..1",
+        ));
     }
-    if let Some(v) = opts.cov_mode {
-        if v > 3 {
-            return Err(AppError::new(
-                ErrorKind::Validation,
-                "--cov-mode must be one of 0,1,2,3",
-            ));
-        }
+    if let Some(v) = opts.cov_mode
+        && v > 3
+    {
+        return Err(AppError::new(
+            ErrorKind::Validation,
+            "--cov-mode must be one of 0,1,2,3",
+        ));
     }
-    if let Some(v) = opts.cov {
-        if !(0.0..=1.0).contains(&v) {
-            return Err(AppError::new(
-                ErrorKind::Validation,
-                "--cov must be within 0..1",
-            ));
-        }
+    if let Some(v) = opts.cov
+        && !(0.0..=1.0).contains(&v)
+    {
+        return Err(AppError::new(
+            ErrorKind::Validation,
+            "--cov must be within 0..1",
+        ));
     }
-    if let Some(v) = opts.kmer_size {
-        if v == 0 {
-            return Err(AppError::new(
-                ErrorKind::Validation,
-                "--kmer-size must be >= 1",
-            ));
-        }
+    if let Some(v) = opts.kmer_size
+        && v == 0
+    {
+        return Err(AppError::new(
+            ErrorKind::Validation,
+            "--kmer-size must be >= 1",
+        ));
     }
-    if let Some(v) = opts.kmer_per_seq {
-        if v == 0 {
-            return Err(AppError::new(
-                ErrorKind::Validation,
-                "--kmer-per-seq must be >= 1",
-            ));
-        }
+    if let Some(v) = opts.kmer_per_seq
+        && v == 0
+    {
+        return Err(AppError::new(
+            ErrorKind::Validation,
+            "--kmer-per-seq must be >= 1",
+        ));
     }
-    if let Some(v) = opts.sensitivity {
-        if v < 0.0 {
-            return Err(AppError::new(
-                ErrorKind::Validation,
-                "--sensitivity must be >= 0",
-            ));
-        }
+    if let Some(v) = opts.sensitivity
+        && v < 0.0
+    {
+        return Err(AppError::new(
+            ErrorKind::Validation,
+            "--sensitivity must be >= 0",
+        ));
     }
-    if let Some(v) = opts.batch_size {
-        if v == 0 {
-            return Err(AppError::new(
-                ErrorKind::Validation,
-                "--batch-size must be >= 1",
-            ));
-        }
+    if let Some(v) = opts.batch_size
+        && v == 0
+    {
+        return Err(AppError::new(
+            ErrorKind::Validation,
+            "--batch-size must be >= 1",
+        ));
     }
-    if let Some(v) = opts.cpu_threads {
-        if v == 0 {
-            return Err(AppError::new(
-                ErrorKind::Validation,
-                "--cpu-threads must be >= 1",
-            ));
-        }
+    if let Some(v) = opts.cpu_threads
+        && v == 0
+    {
+        return Err(AppError::new(
+            ErrorKind::Validation,
+            "--cpu-threads must be >= 1",
+        ));
     }
 
     let mut warnings = Vec::new();
@@ -419,6 +419,16 @@ pub fn run() -> Result<()> {
             };
 
             let meta = load_meta(&query_db)?;
+            log::debug(
+                log_cfg,
+                "INPUT_DB",
+                &format!(
+                    "{} sequences={} type={}",
+                    query_db.display(),
+                    meta.n_seqs,
+                    meta.dbtype
+                ),
+            );
             let scoring = resolve_scoring(&args.opts, &meta.dbtype);
             if use_gpu && scoring.use_matrix && is_backend_available(gpu_backend) {
                 emit_warnings(
@@ -477,12 +487,14 @@ pub fn run() -> Result<()> {
                 },
             )?;
 
-            if !args.opts.quiet {
-                eprintln!(
-                    "INFO CLUSTER_DONE clusters={} sequences={}",
+            log::info(
+                log_cfg,
+                "CLUSTER_DONE",
+                &format!(
+                    "clusters={} sequences={}",
                     summary.n_clusters, summary.n_sequences
-                );
-            }
+                ),
+            );
 
             if let Some(report) = &summary.profile {
                 if args.opts.profile {

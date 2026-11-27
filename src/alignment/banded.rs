@@ -129,15 +129,12 @@ pub(crate) fn align_with_trace(
             // F: vertical gap (consumes a).
             let f_open = prev_h[j] + go_ge;
             let f_ext = prev_f[j] + ge;
-            let f_bit;
-            let f_val;
-            if f_ext > f_open {
-                f_val = f_ext;
-                f_bit = F_EXTEND;
+
+            let (f_val, f_bit) = if f_ext > f_open {
+                (f_ext, F_EXTEND)
             } else {
-                f_val = f_open;
-                f_bit = 0;
-            }
+                (f_open, 0)
+            };
             curr_f[j] = f_val;
 
             // H = max(0, diag, E, F). Deterministic preference diag > E > F.

@@ -19,11 +19,11 @@ fn tmp_path_for(path: &Path) -> PathBuf {
 /// `--profile-json` previously failed with `KC1002 ... No such file or directory`
 /// when the parent directory had not been created.
 fn ensure_parent_dir(path: &Path) -> Result<()> {
-    if let Some(parent) = path.parent() {
-        if !parent.as_os_str().is_empty() {
-            fs::create_dir_all(parent)
-                .map_err(|e| AppError::io(format!("create dir {}", parent.display()), e))?;
-        }
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        fs::create_dir_all(parent)
+            .map_err(|e| AppError::io(format!("create dir {}", parent.display()), e))?;
     }
     Ok(())
 }

@@ -199,17 +199,17 @@ impl SegmentHandle {
     }
 
     pub fn find_key(&self, key: u64) -> Option<usize> {
-        if let SegmentStorage::Tiered { bloom: Some(b), .. } = &self.storage {
-            if !b.maybe_contains(key) {
-                return None;
-            }
+        if let SegmentStorage::Tiered { bloom: Some(b), .. } = &self.storage
+            && !b.maybe_contains(key)
+        {
+            return None;
         }
 
         let keys = self.keys();
-        if let Some(idx) = self.pgm.find_key(key) {
-            if keys.get(idx).copied() == Some(key) {
-                return Some(idx);
-            }
+        if let Some(idx) = self.pgm.find_key(key)
+            && keys.get(idx).copied() == Some(key)
+        {
+            return Some(idx);
         }
 
         keys.binary_search(&key).ok()
