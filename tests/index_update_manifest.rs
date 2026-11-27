@@ -167,4 +167,21 @@ fn update_index_appends_manifest_segment() {
         .unwrap();
     assert!(!rejected.status.success());
     assert!(String::from_utf8_lossy(&rejected.stderr).contains("database contents changed"));
+    let mut old_manifest = merged;
+    old_manifest["version"] = 1.into();
+    old_manifest.as_object_mut().unwrap().remove("parameters");
+    std::fs::write(
+        idx.join("manifest.json"),
+        serde_json::to_vec(&old_manifest).unwrap(),
+    )
+    .unwrap();
+    let rejected = Command::new(bin())
+        .arg("search-index")
+        .arg(&idx)
+        .arg(&query)
+        .arg(&out_tsv)
+        .output()
+        .unwrap();
+    assert!(!rejected.status.success());
+    assert!(String::from_utf8_lossy(&rejected.stderr).contains("rebuild the index"));
 }
