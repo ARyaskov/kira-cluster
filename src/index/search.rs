@@ -11,7 +11,7 @@ use crate::index::output::SearchOutput;
 use crate::index::scoring::{MAX_ALIGNMENT_CELLS, score_candidate};
 use crate::index::segment::SegmentHandle;
 use crate::io::atomic::write_atomic_with;
-use crate::seq::fasta;
+use crate::seq::parse_records;
 use crate::simd::SimdBackend;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -124,7 +124,7 @@ pub(crate) fn validate_search_opts(handle: &IndexHandle, opts: &SearchOpts) -> R
 
 pub fn search_index(
     handle: &IndexHandle,
-    query_fasta: &Path,
+    query_input: &Path,
     out_tsv: &Path,
     opts: &SearchOpts,
     output: &SearchOutput,
@@ -134,7 +134,7 @@ pub fn search_index(
     let mut stats = SearchStats::default();
     write_atomic_with(out_tsv, |w| {
         output.write_header(w)?;
-        fasta::parse_fasta(query_fasta, |query_name, query_seq| {
+        parse_records(query_input, |query_name, query_seq| {
             let mut hits = Vec::new();
             let work = search_query_sequence(&handle.segments, &query_seq, opts, &mut hits);
             stats.postings_read += work.postings_read;

@@ -194,7 +194,7 @@ pub struct BuildIndexArgs {
 #[derive(Debug, Args)]
 pub struct SearchIndexArgs {
     pub indexdir: PathBuf,
-    pub query_fasta: PathBuf,
+    pub query_input: PathBuf,
     pub out_tsv: PathBuf,
     #[arg(long)]
     pub k: Option<usize>,

@@ -1,15 +1,25 @@
-use std::io::{BufRead, BufReader};
+use std::io::BufRead;
 use std::path::Path;
 
 use crate::error::{AppError, ErrorKind, Result};
 use crate::seq::open_maybe_gzip_reader;
 
-pub fn parse_fasta<F>(path: &Path, mut on_record: F) -> Result<()>
+pub fn parse_fasta<F>(path: &Path, on_record: F) -> Result<()>
 where
     F: FnMut(String, Vec<u8>) -> Result<()>,
 {
-    let reader = open_maybe_gzip_reader(path)?;
-    let mut reader = BufReader::new(reader);
+    parse_reader(
+        open_maybe_gzip_reader(path)?,
+        &path.display().to_string(),
+        on_record,
+    )
+}
+
+pub(super) fn parse_reader(
+    mut reader: impl BufRead,
+    source: &str,
+    mut on_record: impl FnMut(String, Vec<u8>) -> Result<()>,
+) -> Result<()> {
     let mut line = String::new();
     let mut current_name: Option<String> = None;
     let mut seq_buf: Vec<u8> = Vec::new();
@@ -18,7 +28,7 @@ where
         line.clear();
         let n = reader
             .read_line(&mut line)
-            .map_err(|e| AppError::io(format!("read {}", path.display()), e))?;
+            .map_err(|e| AppError::io(format!("read {source}"), e))?;
         if n == 0 {
             break;
         }

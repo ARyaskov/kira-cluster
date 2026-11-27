@@ -33,7 +33,7 @@ The project contract is MMseqs2-like approximate high-throughput clustering:
 - `createdb <input> <dbdir>`
 - `easy-cluster <input> <result_dir> <tmp_dir>` (deterministic greedy clustering)
 - `build-index <dbdir> <indexdir>`
-- `search-index <indexdir> <query_fasta> <out_tsv>`
+- `search-index <indexdir> <query_input> <out_tsv>`
 - `update-index <indexdir> <new_dbdir>`
 - `tune-index <indexdir>`
 - `serve <indexdir>` (HTTP stub + core API)
@@ -133,6 +133,12 @@ million cells. `--work-budget` caps postings per query across all segments
 (default 1,000,000), and `--alignment-cell-budget` caps total candidate DP cells
 per query (default 256,000,000). Posting lists that exceed the remaining budget
 are skipped before decoding. The search summary reports budget-limited queries.
+
+## Streaming input
+
+Use `-` as the input to `createdb`, `easy-cluster`, or `search-index` to read
+FASTA or FASTQ from stdin. Plain, gzip, and BGZF streams are detected from
+their contents without seeking or spooling the stream.
 
 ## Rust library
 

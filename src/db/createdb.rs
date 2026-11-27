@@ -6,7 +6,7 @@ use crate::db::layout::DbMeta;
 use crate::error::{AppError, ErrorKind, Result};
 use crate::io::atomic::write_atomic;
 use crate::io::mmap::map_readonly;
-use crate::seq::{DbType, InputFormat, detect_input_format, fasta, fastq, validate_seq};
+use crate::seq::{DbType, parse_records, validate_seq};
 use crate::simd;
 
 #[derive(Debug, Clone)]
@@ -86,9 +86,7 @@ pub fn run_createdb(cfg: &CreateDbConfig) -> Result<DbMeta> {
     let mut checksums: Vec<u64> = Vec::new();
     let mut all_nucleotide = true;
 
-    let format = detect_input_format(&cfg.input)?;
-
-    let mut on_record = |name: String, seq: Vec<u8>| -> Result<()> {
+    let on_record = |name: String, seq: Vec<u8>| -> Result<()> {
         let len_u32 = u32::try_from(seq.len())
             .map_err(|_| AppError::new(ErrorKind::Validation, "sequence length exceeds u32"))?;
 
@@ -134,10 +132,7 @@ pub fn run_createdb(cfg: &CreateDbConfig) -> Result<DbMeta> {
         Ok(())
     };
 
-    match format {
-        InputFormat::Fasta => fasta::parse_fasta(&cfg.input, &mut on_record)?,
-        InputFormat::Fastq => fastq::parse_fastq(&cfg.input, &mut on_record)?,
-    }
+    parse_records(&cfg.input, on_record)?;
 
     writers
         .names

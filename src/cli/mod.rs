@@ -537,7 +537,7 @@ pub fn run() -> Result<()> {
                 fields: args.format_output,
                 header: args.format_header,
             };
-            let stats = search_index(&handle, &args.query_fasta, &args.out_tsv, &opts, &output)?;
+            let stats = search_index(&handle, &args.query_input, &args.out_tsv, &opts, &output)?;
             eprintln!(
                 "INFO SEARCH_DONE queries={} hits={} zero_hit_queries={} postings_read={} alignment_cells={} budget_limited_queries={}",
                 stats.queries,

@@ -1,5 +1,5 @@
 use std::fs::File;
-use std::io::{BufReader, Read};
+use std::io::{self, BufRead, BufReader, Cursor, Read};
 use std::path::Path;
 
 use flate2::read::MultiGzDecoder;
@@ -39,72 +39,98 @@ pub struct SeqRecord {
     pub seq: Vec<u8>,
 }
 
-pub(crate) fn open_maybe_gzip_reader(path: &Path) -> Result<Box<dyn Read>> {
-    let file = File::open(path).map_err(|e| AppError::io(format!("open {}", path.display()), e))?;
-    if is_gzip_path(path)? {
-        Ok(Box::new(MultiGzDecoder::new(file)))
+type DecodedReader = Box<dyn BufRead + Send>;
+
+fn open_input(path: &Path) -> Result<File> {
+    File::open(path).map_err(|e| AppError::io(format!("open {}", path.display()), e))
+}
+
+pub(crate) fn open_maybe_gzip_reader(path: &Path) -> Result<DecodedReader> {
+    let compressed_extension = path
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("gz"));
+    decode_stream(open_input(path)?, compressed_extension)
+}
+
+fn decode_stream(mut input: impl Read + Send + 'static, force_gzip: bool) -> Result<DecodedReader> {
+    let mut prefix = Vec::with_capacity(2);
+    (&mut input).take(2).read_to_end(&mut prefix)?;
+    let compressed = force_gzip || prefix == [0x1f, 0x8b];
+    let stream = Cursor::new(prefix).chain(input);
+    Ok(if compressed {
+        Box::new(BufReader::new(MultiGzDecoder::new(stream)))
     } else {
-        Ok(Box::new(file))
+        Box::new(BufReader::new(stream))
+    })
+}
+
+fn format_from_extension(path: &Path) -> Option<InputFormat> {
+    let mut ext = path.extension()?.to_str()?.to_ascii_lowercase();
+    if ext == "gz" || ext == "bgzf" || ext == "bgz" {
+        ext = Path::new(path.file_stem()?)
+            .extension()?
+            .to_str()?
+            .to_ascii_lowercase();
+    }
+    match ext.as_str() {
+        "fa" | "fasta" | "faa" | "fna" => Some(InputFormat::Fasta),
+        "fq" | "fastq" => Some(InputFormat::Fastq),
+        _ => None,
     }
 }
 
-pub fn detect_input_format(path: &Path) -> Result<InputFormat> {
-    if let Some(ext) = normalized_extension(path) {
-        if ext == "fa" || ext == "fasta" || ext == "faa" || ext == "fna" {
-            return Ok(InputFormat::Fasta);
-        }
-        if ext == "fq" || ext == "fastq" {
-            return Ok(InputFormat::Fastq);
-        }
-    }
-
-    let reader = open_maybe_gzip_reader(path)?;
-    let mut reader = BufReader::new(reader);
-    let mut buf = [0u8; 1];
-    reader
-        .read_exact(&mut buf)
-        .map_err(|e| AppError::io(format!("read {}", path.display()), e))?;
-
-    match buf[0] {
-        b'>' => Ok(InputFormat::Fasta),
-        b'@' => Ok(InputFormat::Fastq),
-        other => Err(AppError::new(
+fn format_from_content(reader: &mut impl BufRead) -> Result<InputFormat> {
+    match reader.fill_buf()?.first() {
+        Some(b'>') => Ok(InputFormat::Fasta),
+        Some(b'@') => Ok(InputFormat::Fastq),
+        Some(other) => Err(AppError::new(
             ErrorKind::Parse,
-            format!("unknown input format: first byte {other}"),
+            format!("unknown sequence format: first byte {other}"),
         )),
+        None => Err(AppError::new(ErrorKind::Parse, "empty sequence stream")),
     }
 }
 
-fn normalized_extension(path: &Path) -> Option<String> {
-    let ext = path.extension()?.to_str()?.to_ascii_lowercase();
-    if ext != "gz" {
-        return Some(ext);
+/// Read FASTA or FASTQ once. Pass `-` for stdin, including gzip-compressed stdin.
+pub fn parse_records(
+    path: &Path,
+    on_record: impl FnMut(String, Vec<u8>) -> Result<()>,
+) -> Result<()> {
+    if path == Path::new("-") {
+        return parse_stream(io::stdin(), on_record);
     }
-    let stem = path.file_stem()?.to_str()?;
-    let stem_path = Path::new(stem);
-    stem_path
-        .extension()
-        .and_then(|e| e.to_str())
-        .map(|s| s.to_ascii_lowercase())
+    match format_from_extension(path) {
+        Some(InputFormat::Fasta) => fasta::parse_fasta(path, on_record),
+        Some(InputFormat::Fastq) => fastq::parse_fastq(path, on_record),
+        None => parse_decoded(
+            open_maybe_gzip_reader(path)?,
+            &path.display().to_string(),
+            on_record,
+        ),
+    }
 }
 
-fn is_gzip_path(path: &Path) -> Result<bool> {
-    if path
-        .extension()
-        .and_then(|e| e.to_str())
-        .map(|e| e.eq_ignore_ascii_case("gz"))
-        .unwrap_or(false)
-    {
-        return Ok(true);
-    }
+/// Detect FASTA/FASTQ and gzip by content without reopening or seeking.
+pub fn parse_stream(
+    input: impl Read + Send + 'static,
+    on_record: impl FnMut(String, Vec<u8>) -> Result<()>,
+) -> Result<()> {
+    parse_decoded(decode_stream(input, false)?, "sequence stream", on_record)
+}
 
-    let mut f =
-        File::open(path).map_err(|e| AppError::io(format!("open {}", path.display()), e))?;
-    let mut magic = [0u8; 2];
-    match f.read_exact(&mut magic) {
-        Ok(_) => Ok(magic == [0x1f, 0x8b]),
-        Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => Ok(false),
-        Err(e) => Err(AppError::io(format!("read {}", path.display()), e)),
+fn parse_decoded(
+    mut reader: DecodedReader,
+    source: &str,
+    on_record: impl FnMut(String, Vec<u8>) -> Result<()>,
+) -> Result<()> {
+    match format_from_content(&mut reader)? {
+        InputFormat::Fasta => fasta::parse_reader(reader, source, on_record),
+        InputFormat::Fastq => fastq::parse_reader(
+            kira_fastq::FastqReader::from_reader(reader),
+            source,
+            on_record,
+        ),
     }
 }
 
