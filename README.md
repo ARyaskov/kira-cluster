@@ -187,8 +187,10 @@ into a new index directory from their sequence databases. The sequence database 
   warning when unavailable. CUDA screens flat-matrix pairs by score and the CPU
   computes the final alignment. BLOSUM62 uses the CPU.
 - `roaring` hot-posting storage is feature-gated (`--features roaring`).
-- The index/search path uses exact k-mers (the reduced alphabet applies to
-  clustering only).
+- Indexes use exact seeds by default. For protein indexes, use
+  `build-index --seed-alphabet dayhoff6` with a suitable `--k` to include
+  candidates with conservative substitutions. Searches and updates inherit
+  the stored seed alphabet.
 
 ## Notes
 

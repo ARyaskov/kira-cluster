@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use crate::cluster::kmer::{SEED_HASH_VERSION, SeedAlphabet, extract_seeds};
+use crate::cluster::kmer::{SEED_HASH_VERSION, extract_seeds};
 use crate::db::SeqDb;
 use crate::error::{AppError, ErrorKind, Result};
 use crate::index::bloom::BloomFilter;
@@ -28,11 +28,17 @@ pub struct BuildIndexConfig {
     pub k: usize,
     pub m: usize,
     pub seed: u64,
+    pub reduced_alphabet: bool,
+    pub storage: SegmentBuildOptions,
+    pub seed_policy_mode: Option<SeedPolicyMode>,
+}
+
+#[derive(Debug, Clone)]
+pub struct SegmentBuildOptions {
     pub hot_df_threshold: Option<u32>,
     pub hot_mode: HotMode,
     pub legacy_uncompressed: bool,
     pub pgm_epsilon: usize,
-    pub seed_policy_mode: Option<SeedPolicyMode>,
 }
 
 pub fn build_fresh_index(cfg: &BuildIndexConfig) -> Result<u32> {
@@ -63,6 +69,7 @@ impl BuildIndexConfig {
         IndexParameters {
             dbtype: db.meta.dbtype.clone(),
             seed_hash_version: SEED_HASH_VERSION,
+            reduced_alphabet: self.reduced_alphabet,
             k: self.k,
             m: self.m,
             seed: self.seed,
@@ -97,11 +104,17 @@ fn build_segment(
     segment_id: u32,
     global_seq_base: u64,
 ) -> Result<()> {
+    if cfg.reduced_alphabet && db.meta.dbtype != "protein" {
+        return Err(AppError::new(
+            ErrorKind::Validation,
+            "Dayhoff-6 seeds require a protein database",
+        ));
+    }
     if cfg.k == 0 || cfg.m == 0 {
         return Err(AppError::new(ErrorKind::Validation, "k and m must be >= 1"));
     }
 
-    if cfg.hot_mode == HotMode::Roaring && !cfg!(feature = "roaring") {
+    if cfg.storage.hot_mode == HotMode::Roaring && !cfg!(feature = "roaring") {
         return Err(AppError::new(
             ErrorKind::Unsupported,
             "ROARING_FEATURE_NOT_ENABLED",
@@ -110,7 +123,7 @@ fn build_segment(
 
     let mut pairs: Vec<(u64, u32)> = Vec::new();
 
-    let alphabet = SeedAlphabet::for_db(&db.meta.dbtype);
+    let alphabet = cfg.parameters(db).alphabet();
     for seq_id in 0..db.n_seqs() as u32 {
         let seeds = extract_seeds(db.seq(seq_id), seq_id, cfg.k, cfg.m, alphabet);
         for s in seeds {
@@ -138,19 +151,20 @@ fn build_segment(
     }
 
     let hot_df_threshold = cfg
+        .storage
         .hot_df_threshold
         .unwrap_or(((db.n_seqs() as u32) / 64).max(32));
     let tiers = assign_tiers(&dfs, hot_df_threshold);
 
     write_atomic(&seg_dir.join("keys.u64"), &u64_to_bytes(&keys))?;
 
-    let pgm = PgmIndexV2::build(&keys, cfg.pgm_epsilon.max(1))?;
+    let pgm = PgmIndexV2::build(&keys, cfg.storage.pgm_epsilon.max(1))?;
     pgm.save_to_segment(seg_dir)?;
 
-    if cfg.legacy_uncompressed {
+    if cfg.storage.legacy_uncompressed {
         write_legacy_postings(seg_dir, &postings_lists)?;
     } else {
-        write_compressed_postings(seg_dir, &postings_lists, &dfs, &tiers, cfg.hot_mode)?;
+        write_compressed_postings(seg_dir, &postings_lists, &dfs, &tiers, cfg.storage.hot_mode)?;
         write_atomic(&seg_dir.join("df.u32"), &u32_to_bytes(&dfs))?;
 
         let bloom = BloomFilter::build(&keys, 10, 7, cfg.seed ^ 0xB100B100);
@@ -171,6 +185,7 @@ fn build_segment(
     let meta = SegmentMeta {
         version: 2,
         seed_hash_version: SEED_HASH_VERSION,
+        reduced_alphabet: cfg.reduced_alphabet,
         segment_id,
         db_fingerprint: db.fingerprint(),
         db_path: db_path
@@ -182,10 +197,10 @@ fn build_segment(
         seed: cfg.seed,
         n_seqs: db.n_seqs() as u64,
         global_seq_base,
-        compressed: !cfg.legacy_uncompressed,
+        compressed: !cfg.storage.legacy_uncompressed,
         hot_df_threshold,
-        hot_mode: cfg.hot_mode.as_str().to_string(),
-        codec_hot: if cfg.hot_mode == HotMode::Skip {
+        hot_mode: cfg.storage.hot_mode.as_str().to_string(),
+        codec_hot: if cfg.storage.hot_mode == HotMode::Skip {
             "skip".to_string()
         } else {
             CodecKind::Bp128.name().to_string()

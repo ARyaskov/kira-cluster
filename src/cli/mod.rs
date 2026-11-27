@@ -8,7 +8,8 @@ use crate::alignment::scoring::ScoringParams;
 use crate::cascade::CascadeLevel;
 use crate::cli::mmseqs_compat::{
     AlignmentModeArg, CascadeLevelArg, Cli, ClusterFormatArg, Commands, CommonOpts,
-    CompareMmseqsModeArg, DbTypeArg, GpuBackendArg, HotModeArg, SeedPolicyArg, StrandArg,
+    CompareMmseqsModeArg, DbTypeArg, GpuBackendArg, HotModeArg, SeedAlphabetArg, SeedPolicyArg,
+    StrandArg,
 };
 use crate::cluster::output::ClusterFormat;
 use crate::cluster::{ClusterConfig, run_clustering};
@@ -16,14 +17,14 @@ use crate::db::createdb::{CreateDbConfig, load_meta, run_createdb};
 use crate::error::{AppError, ErrorKind, Result};
 use crate::gpu::{GpuBackend, is_backend_available};
 use crate::index::IndexHandle;
-use crate::index::build::{BuildIndexConfig, build_fresh_index};
+use crate::index::build::{BuildIndexConfig, SegmentBuildOptions, build_fresh_index};
 use crate::index::index_info::print_index_info;
 use crate::index::output::SearchOutput;
 use crate::index::search::{SearchAlignment, SearchOpts, SearchStrand, search_index};
 use crate::index::tier::HotMode;
 use crate::index::tune::seed_policy::{SeedPolicyMode, require_fixed_policy};
 use crate::index::tune::{TuneConfig, tune_index};
-use crate::index::update::update_index;
+use crate::index::update::{UpdateIndexConfig, update_index};
 use crate::profile::Profiler;
 use crate::seq::DbType;
 use crate::simd;
@@ -501,10 +502,13 @@ pub fn run() -> Result<()> {
                 k: args.k,
                 m: args.m,
                 seed: args.seed,
-                hot_df_threshold: args.hot_df_threshold,
-                hot_mode: resolve_hot_mode(args.hot_mode),
-                legacy_uncompressed: args.legacy_uncompressed,
-                pgm_epsilon: args.pgm_epsilon,
+                reduced_alphabet: matches!(args.seed_alphabet, SeedAlphabetArg::Dayhoff6),
+                storage: SegmentBuildOptions {
+                    hot_df_threshold: args.hot_df_threshold,
+                    hot_mode: resolve_hot_mode(args.hot_mode),
+                    legacy_uncompressed: args.legacy_uncompressed,
+                    pgm_epsilon: args.pgm_epsilon,
+                },
                 seed_policy_mode: resolve_seed_policy_mode(args.seed_policy),
             })?;
             Ok(())
@@ -557,24 +561,20 @@ pub fn run() -> Result<()> {
             Ok(())
         }
         Commands::UpdateIndex(args) => {
-            update_index(
-                &args.indexdir,
-                BuildIndexConfig {
-                    dbdir: args.new_dbdir,
-                    indexdir: args.indexdir.clone(),
-                    k: 0,
-                    m: 0,
-                    seed: 0,
+            update_index(UpdateIndexConfig {
+                dbdir: args.new_dbdir,
+                indexdir: args.indexdir,
+                k: args.k,
+                m: args.m,
+                seed: args.seed,
+                storage: SegmentBuildOptions {
                     hot_df_threshold: args.hot_df_threshold,
                     hot_mode: resolve_hot_mode(args.hot_mode),
                     legacy_uncompressed: args.legacy_uncompressed,
                     pgm_epsilon: args.pgm_epsilon,
-                    seed_policy_mode: resolve_seed_policy_mode(args.seed_policy),
                 },
-                args.k,
-                args.m,
-                args.seed,
-            )?;
+                seed_policy_mode: resolve_seed_policy_mode(args.seed_policy),
+            })?;
             Ok(())
         }
         Commands::TuneIndex(args) => tune_index(&TuneConfig {

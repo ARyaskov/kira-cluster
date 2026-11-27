@@ -53,6 +53,12 @@ pub enum HotModeArg {
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
+pub enum SeedAlphabetArg {
+    Exact,
+    Dayhoff6,
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
 pub enum SeedPolicyArg {
     FixedK,
     VariableK,
@@ -188,6 +194,8 @@ pub struct BuildIndexArgs {
     pub m: usize,
     #[arg(long, default_value_t = 42)]
     pub seed: u64,
+    #[arg(long, value_enum, default_value = "exact")]
+    pub seed_alphabet: SeedAlphabetArg,
     #[arg(long)]
     pub hot_df_threshold: Option<u32>,
     #[arg(long, value_enum, default_value_t = HotModeArg::Bp128)]

@@ -20,6 +20,8 @@ pub struct SegmentMeta {
     pub version: u32,
     #[serde(default)]
     pub seed_hash_version: u32,
+    #[serde(default)]
+    pub reduced_alphabet: bool,
     pub segment_id: u32,
     pub db_fingerprint: u64,
     pub db_path: String,

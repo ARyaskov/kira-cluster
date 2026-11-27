@@ -1,28 +1,39 @@
-use std::path::Path;
+use std::path::PathBuf;
 
 use crate::db::SeqDb;
 use crate::error::{AppError, ErrorKind, Result};
-use crate::index::build::{BuildIndexConfig, publish_segment};
+use crate::index::build::{BuildIndexConfig, SegmentBuildOptions, publish_segment};
 use crate::index::manifest::{
     ManifestSegment, load_manifest, lock_index_writer, next_segment_id, save_manifest,
 };
 use crate::index::segment::load_segment_meta;
-use crate::index::tune::seed_policy::require_fixed_policy;
+use crate::index::tune::seed_policy::{SeedPolicyMode, require_fixed_policy};
 
-pub fn update_index(
-    indexdir: &Path,
-    mut cfg: BuildIndexConfig,
-    k: Option<usize>,
-    m: Option<usize>,
-    seed: Option<u64>,
-) -> Result<u32> {
-    require_fixed_policy(cfg.seed_policy_mode.as_ref())?;
+pub struct UpdateIndexConfig {
+    pub dbdir: PathBuf,
+    pub indexdir: PathBuf,
+    pub k: Option<usize>,
+    pub m: Option<usize>,
+    pub seed: Option<u64>,
+    pub storage: SegmentBuildOptions,
+    pub seed_policy_mode: Option<SeedPolicyMode>,
+}
+
+pub fn update_index(update: UpdateIndexConfig) -> Result<u32> {
+    require_fixed_policy(update.seed_policy_mode.as_ref())?;
+    let indexdir = &update.indexdir;
     let _lock = lock_index_writer(indexdir)?;
     let mut manifest = load_manifest(indexdir)?;
-    cfg.indexdir = indexdir.to_owned();
-    cfg.k = k.unwrap_or(manifest.parameters.k);
-    cfg.m = m.unwrap_or(manifest.parameters.m);
-    cfg.seed = seed.unwrap_or(manifest.parameters.seed);
+    let cfg = BuildIndexConfig {
+        dbdir: update.dbdir,
+        indexdir: indexdir.to_owned(),
+        k: update.k.unwrap_or(manifest.parameters.k),
+        m: update.m.unwrap_or(manifest.parameters.m),
+        seed: update.seed.unwrap_or(manifest.parameters.seed),
+        reduced_alphabet: manifest.parameters.reduced_alphabet,
+        storage: update.storage,
+        seed_policy_mode: update.seed_policy_mode,
+    };
 
     let db = SeqDb::load(&cfg.dbdir)?;
     if cfg.parameters(&db) != manifest.parameters {
@@ -43,6 +54,7 @@ pub fn update_index(
             || meta.k != manifest.parameters.k
             || meta.m != manifest.parameters.m
             || meta.seed != manifest.parameters.seed
+            || meta.reduced_alphabet != manifest.parameters.reduced_alphabet
         {
             return Err(AppError::new(
                 ErrorKind::Validation,

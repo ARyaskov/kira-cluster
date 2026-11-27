@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::cluster::kmer::SeedAlphabet;
 use crate::error::{AppError, ErrorKind, Result};
 use crate::io::atomic::write_atomic;
 use crate::io::mmap::map_readonly;
@@ -18,9 +19,21 @@ pub const MANIFEST_VERSION: u32 = 2;
 pub struct IndexParameters {
     pub dbtype: String,
     pub seed_hash_version: u32,
+    #[serde(default)]
+    pub reduced_alphabet: bool,
     pub k: usize,
     pub m: usize,
     pub seed: u64,
+}
+
+impl IndexParameters {
+    pub(crate) fn alphabet(&self) -> SeedAlphabet {
+        if self.reduced_alphabet {
+            SeedAlphabet::Dayhoff6
+        } else {
+            SeedAlphabet::for_db(&self.dbtype)
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

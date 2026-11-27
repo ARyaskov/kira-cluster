@@ -127,3 +127,62 @@ fn sensitive_search_finds_a_shifted_subsequence() {
     assert_eq!(columns[3], "1.000000");
     assert_eq!(columns[8], "target");
 }
+
+#[test]
+fn reduced_protein_alphabet_is_persisted_for_search_and_update() {
+    let base = std::env::temp_dir().join("kira_cluster_reduced_protein_search");
+    if base.exists() {
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+    std::fs::create_dir_all(&base).unwrap();
+    let input = base.join("targets.fa");
+    let query = base.join("queries.fa");
+    let db = base.join("db");
+    let hits = base.join("hits.tsv");
+    std::fs::write(&input, b">target\nMKTAYIAKQRQISFVKSHFSRQDILDLWQ\n").unwrap();
+    std::fs::write(&query, b">q\nLKTAYLAKQRNISFVRSHFSAQDILDLYQ\n").unwrap();
+    let run = |args: &[&str], paths: &[&std::path::Path]| {
+        let out = Command::new(bin())
+            .arg(args[0])
+            .args(paths)
+            .args(&args[1..])
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    };
+    run(&["createdb", "--dbtype", "protein"], &[&input, &db]);
+    for alphabet in ["exact", "dayhoff6"] {
+        let idx = base.join(alphabet);
+        run(
+            &[
+                "build-index",
+                "--k",
+                "7",
+                "--m",
+                "50",
+                "--seed-alphabet",
+                alphabet,
+            ],
+            &[&db, &idx],
+        );
+        run(&["update-index"], &[&idx, &db]);
+        run(
+            &[
+                "search-index",
+                "--alignment-mode",
+                "sensitive",
+                "--min-seq-id",
+                "0.75",
+                "--format-output",
+                "query,target",
+            ],
+            &[&idx, &query, &hits],
+        );
+        let hit_count = std::fs::read_to_string(&hits).unwrap().lines().count();
+        assert_eq!(hit_count, if alphabet == "exact" { 0 } else { 2 });
+    }
+}

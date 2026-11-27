@@ -50,6 +50,7 @@ impl IndexHandle {
                 || handle.meta.m != expected.m
                 || handle.meta.seed != expected.seed
                 || handle.meta.seed_hash_version != expected.seed_hash_version
+                || handle.meta.reduced_alphabet != expected.reduced_alphabet
                 || handle.db.meta.dbtype != expected.dbtype
             {
                 return Err(AppError::new(

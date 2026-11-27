@@ -210,7 +210,7 @@ pub(crate) fn search_query_sequence(
         DbType::Protein
     };
     validate_seq(&query, dbtype)?;
-    let alphabet = SeedAlphabet::for_db(dbtype.as_str());
+    let alphabet = handle.parameters().alphabet();
     let mut work = QueryWork::default();
     let mut plus_hits = Vec::new();
     if opts.strand != SearchStrand::Minus {
