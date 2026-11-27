@@ -2,7 +2,7 @@
 name = "kira-cluster"
 version = "0.2.0"
 edition = "2024"
-rust-version = "1.95"
+rust-version = "1.100"
 license = "MIT"
 description = "Deterministic Rust CLI for MMseqs2-like approximate high-throughput sequence clustering/search workflows."
 repository = "https://github.com/ARyaskov/kira-cluster"

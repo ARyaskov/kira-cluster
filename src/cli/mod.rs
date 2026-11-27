@@ -501,11 +501,7 @@ pub fn run() -> Result<()> {
                     WARN_UNIMPLEMENTED
                 );
             }
-            let scoring = match handle
-                .segments
-                .first()
-                .map(|s| s.db.meta.dbtype.as_str())
-            {
+            let scoring = match handle.segments.first().map(|s| s.db.meta.dbtype.as_str()) {
                 Some("nucleotide") => ScoringParams::nucleotide_default(),
                 _ => ScoringParams::protein_blosum62(),
             };

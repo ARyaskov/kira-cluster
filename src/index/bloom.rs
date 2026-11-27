@@ -24,7 +24,7 @@ impl BloomFilter {
                 hashes: hashes.max(1),
                 seed,
             },
-            bits: vec![0u8; (total_bits as usize + 7) / 8],
+            bits: vec![0u8; (total_bits as usize).div_ceil(8)],
         };
         for &k in keys {
             bf.insert(k);

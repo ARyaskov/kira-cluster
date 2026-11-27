@@ -281,7 +281,13 @@ mod tests {
                 let b = rand_seq(seed.wrapping_mul(7) + 5, 10 + (seed as usize % 150));
                 let want = smith_waterman_gotoh_scalar(&a, &b, s).score;
                 let got = sw_score_avx2(&a, &b, s);
-                assert_eq!(got, want, "seed={seed}, a.len={}, b.len={}", a.len(), b.len());
+                assert_eq!(
+                    got,
+                    want,
+                    "seed={seed}, a.len={}, b.len={}",
+                    a.len(),
+                    b.len()
+                );
             }
         }
     }

@@ -240,7 +240,9 @@ mod tests {
     const AA: &[u8] = b"ARNDCQEGHILKMFPSTWYV";
 
     fn rand_seq(seed: u64, len: usize) -> Vec<u8> {
-        let mut x = seed.wrapping_mul(0x9e3779b97f4a7c15).wrapping_add(0x1234_5678);
+        let mut x = seed
+            .wrapping_mul(0x9e3779b97f4a7c15)
+            .wrapping_add(0x1234_5678);
         (0..len)
             .map(|_| {
                 x ^= x >> 12;

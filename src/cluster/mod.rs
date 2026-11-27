@@ -163,32 +163,26 @@ pub fn run_clustering(
 
 fn read_u64_table(path: &Path) -> Result<Vec<u64>> {
     let map = map_readonly(path)?;
-    if map.len() % 8 != 0 {
+    let (words, remainder) = map.as_chunks::<8>();
+    if !remainder.is_empty() {
         return Err(AppError::new(
             ErrorKind::Parse,
             format!("{} length is not divisible by 8", path.display()),
         ));
     }
-    let mut out = Vec::with_capacity(map.len() / 8);
-    for chunk in map.chunks_exact(8) {
-        out.push(u64::from_le_bytes(chunk.try_into().expect("len 8")));
-    }
-    Ok(out)
+    Ok(words.iter().copied().map(u64::from_le_bytes).collect())
 }
 
 fn read_u32_table(path: &Path) -> Result<Vec<u32>> {
     let map = map_readonly(path)?;
-    if map.len() % 4 != 0 {
+    let (words, remainder) = map.as_chunks::<4>();
+    if !remainder.is_empty() {
         return Err(AppError::new(
             ErrorKind::Parse,
             format!("{} length is not divisible by 4", path.display()),
         ));
     }
-    let mut out = Vec::with_capacity(map.len() / 4);
-    for chunk in map.chunks_exact(4) {
-        out.push(u32::from_le_bytes(chunk.try_into().expect("len 4")));
-    }
-    Ok(out)
+    Ok(words.iter().copied().map(u32::from_le_bytes).collect())
 }
 
 fn decode_names(names_map: &[u8], offsets: &[u64]) -> Result<Vec<String>> {

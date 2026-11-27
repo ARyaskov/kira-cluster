@@ -46,7 +46,15 @@ impl KmerTable {
                     .map_init(
                         || (SeedScratch::default(), Vec::<KmerSeed>::new()),
                         |(scratch, buf), idx| {
-                            extract_seeds_into(db.seq(idx as u32), idx as u32, k, m, reduce, scratch, buf);
+                            extract_seeds_into(
+                                db.seq(idx as u32),
+                                idx as u32,
+                                k,
+                                m,
+                                reduce,
+                                scratch,
+                                buf,
+                            );
                             to_entries(buf)
                         },
                     )
@@ -58,7 +66,15 @@ impl KmerTable {
                 let mut buf = Vec::new();
                 let mut acc = Vec::new();
                 for idx in 0..n {
-                    extract_seeds_into(db.seq(idx as u32), idx as u32, k, m, reduce, &mut scratch, &mut buf);
+                    extract_seeds_into(
+                        db.seq(idx as u32),
+                        idx as u32,
+                        k,
+                        m,
+                        reduce,
+                        &mut scratch,
+                        &mut buf,
+                    );
                     acc.extend(buf.iter().map(|s| KmerEntry {
                         hash: s.hash,
                         seq_id: s.seq_id,

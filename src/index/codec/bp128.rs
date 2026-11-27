@@ -28,7 +28,7 @@ impl PostingsCodec for Bp128Codec {
             let n = bytes[i] as usize;
             let bits = bytes[i + 1];
             i += 2;
-            let words = ((n * bits as usize) + 31) / 32;
+            let words = (n * bits as usize).div_ceil(32);
             let words_bytes = words * 4;
             unpack_block(&bytes[i..i + words_bytes], n, bits, out);
             i += words_bytes;
@@ -61,13 +61,12 @@ fn pack_block(input: &[u32], bits: u8, out: &mut Vec<u8>) {
 }
 
 fn unpack_block(bytes: &[u8], n: usize, bits: u8, out: &mut Vec<u32>) {
-    let mut words = Vec::with_capacity(bytes.len() / 4);
-    for c in bytes.chunks_exact(4) {
-        words.push(u32::from_le_bytes(c.try_into().expect("4")) as u64);
-    }
-
-    let mut word_idx = 0usize;
-    let mut bitbuf = if words.is_empty() { 0 } else { words[0] };
+    let mut words = bytes
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|word| u64::from(u32::from_le_bytes(*word)));
+    let mut bitbuf = words.next().unwrap_or_default();
     let mut bits_in_buf = 32u32;
     let mask = if bits == 32 {
         u64::MAX
@@ -77,12 +76,7 @@ fn unpack_block(bytes: &[u8], n: usize, bits: u8, out: &mut Vec<u32>) {
 
     for _ in 0..n {
         while bits_in_buf < bits as u32 {
-            word_idx += 1;
-            let next = if word_idx < words.len() {
-                words[word_idx]
-            } else {
-                0
-            };
+            let next = words.next().unwrap_or_default();
             bitbuf |= next << bits_in_buf;
             bits_in_buf += 32;
         }
