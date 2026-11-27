@@ -13,6 +13,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: rustup show
+      - run: c++ -std=c++17 -Wall -Wextra -Werror tests/cuda_buffer_failures.cpp -o /tmp/kira-cuda-buffer-test && /tmp/kira-cuda-buffer-test
       - run: cargo fmt --all -- --check
       - run: cargo clippy --locked --all-targets --features roaring,verify-simd -- -D warnings
       - run: cargo test --locked --features roaring,verify-simd

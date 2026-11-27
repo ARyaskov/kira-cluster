@@ -3,10 +3,12 @@ use rayon::prelude::*;
 use crate::alignment::AlignmentResult;
 use crate::alignment::banded::smith_waterman_gotoh_banded_tb;
 use crate::alignment::farrar::sw_score;
+use crate::alignment::scoring::ScoringParams;
 use crate::cascade::{CascadeLevel, CascadeThresholds};
 use crate::cluster::ClusterConfig;
 use crate::cluster::filter::{coverage_prefilter, coverage_satisfied, ungapped_filter};
 use crate::db::SeqDb;
+use crate::error::Result;
 use crate::gpu::{GpuConfig, align_pairs_on_gpu};
 
 #[derive(Debug, Clone, Copy)]
@@ -119,7 +121,8 @@ pub fn evaluate_candidates(
     }
 
     let gapped_t0 = std::time::Instant::now();
-    let (gapped_results, gpu_pairs_screened) = run_gapped_stage(db, cfg, &gapped_pairs, pool);
+    let (gapped_results, gpu_pairs_screened) =
+        run_gapped_stage(db, cfg, &gapped_pairs, pool, align_pairs_on_gpu);
     stats.gpu_pairs_screened = gpu_pairs_screened;
     if let Some(p) = &cfg.profiler {
         p.add_stage_time("filter_gapped", gapped_t0.elapsed().as_nanos());
@@ -156,6 +159,7 @@ fn run_gapped_stage(
     cfg: &ClusterConfig,
     pairs: &[(u32, u32)],
     pool: Option<&rayon::ThreadPool>,
+    gpu: impl FnOnce(&SeqDb, &[(u32, u32)], &ScoringParams, GpuConfig) -> Result<Vec<AlignmentResult>>,
 ) -> (Vec<AlignmentResult>, u64) {
     let mut gpu_scores = None;
     // The CUDA kernel accepts flat scores and has fixed sequence buffers.
@@ -171,7 +175,7 @@ fn run_gapped_stage(
             batch_size: cfg.batch_size,
             gpu_memory_limit: cfg.gpu_memory_limit,
         };
-        match align_pairs_on_gpu(db, pairs, &cfg.scoring, gpu_cfg) {
+        match gpu(db, pairs, &cfg.scoring, gpu_cfg) {
             Ok(results) => gpu_scores = Some(results),
             Err(err) => eprintln!("WARN KW2001 GPU_EXECUTION_FALLBACK {err}"),
         }
@@ -211,4 +215,70 @@ fn run_gapped_stage(
 /// sequences get a band >= their length, i.e. a full alignment.
 pub(crate) fn band_half_width(la: usize, lb: usize) -> usize {
     (la.max(lb) / 4).max(64)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db::createdb::{CreateDbConfig, run_createdb};
+    use crate::error::{AppError, ErrorKind};
+    use crate::gpu::GpuBackend;
+    use crate::seq::DbType;
+    use crate::simd::SimdBackend;
+
+    #[test]
+    fn gpu_failure_retries_the_batch_on_cpu() {
+        let root = std::env::temp_dir().join(format!("kira_gpu_fallback_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let input = root.join("fixture.fa");
+        let dbdir = root.join("db");
+        std::fs::write(
+            &input,
+            b">a\nCGTACGAGGCAGATCCACATAGGC\n>b\nCGTACGAGGCAGTTATCCACATAGGC\n",
+        )
+        .unwrap();
+        run_createdb(&CreateDbConfig {
+            input,
+            dbdir: dbdir.clone(),
+            dbtype: DbType::Nucleotide,
+            max_seq_len: None,
+        })
+        .unwrap();
+        let db = SeqDb::load(&dbdir).unwrap();
+        let mut cfg = ClusterConfig {
+            min_identity: 0.9,
+            min_coverage: 0.8,
+            cov_mode: 0,
+            kmer_size: None,
+            kmer_per_seq: 20,
+            cascade_level: CascadeLevel::Sensitive,
+            sensitivity: 1.0,
+            scoring: ScoringParams::nucleotide_default(),
+            use_gpu: false,
+            gpu_backend: GpuBackend::Cuda,
+            batch_size: 4,
+            gpu_memory_limit: 1 << 30,
+            cpu_threads: 1,
+            backend: SimdBackend::Scalar,
+            reduce_alphabet: false,
+            profiler: None,
+        };
+        let pairs = [(0, 1)];
+        let cpu = run_gapped_stage(&db, &cfg, &pairs, None, |_, _, _, _| unreachable!());
+        assert!(cpu.0[0].aligned_len > 0);
+        cfg.use_gpu = true;
+        let mut attempted = false;
+        let fallback = run_gapped_stage(&db, &cfg, &pairs, None, |_, _, _, _| {
+            attempted = true;
+            Err(AppError::new(
+                ErrorKind::Unsupported,
+                "injected CUDA copy failure",
+            ))
+        });
+        assert!(attempted);
+        assert_eq!(fallback, cpu);
+        drop(db);
+        std::fs::remove_dir_all(root).unwrap();
+    }
 }

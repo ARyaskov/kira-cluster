@@ -1,6 +1,10 @@
 #include <cuda_runtime.h>
 #include <stdint.h>
+#include <cstring>
+#include <new>
 #include <vector>
+
+#include "device_buffers.hpp"
 
 extern "C" {
 
@@ -234,7 +238,7 @@ int kira_cuda_sw_batch(
     int16_t gap_open,
     int16_t gap_extend,
     CudaAlignmentResult* out_results
-) {
+) try {
     if (n_pairs == 0) return 0;
 
     std::vector<uint32_t> h_a_off(n_pairs), h_b_off(n_pairs);
@@ -252,54 +256,28 @@ int kira_cuda_sw_batch(
         memcpy(h_b.data() + h_b_off[i], b_ptrs[i], b_lens[i]);
     }
 
-    uint8_t *d_a = nullptr, *d_b = nullptr;
-    uint32_t *d_a_off = nullptr, *d_b_off = nullptr, *d_a_len = nullptr, *d_b_len = nullptr;
-    CudaAlignmentResult* d_out = nullptr;
-
-    cudaError_t st = cudaSuccess;
-    st = cudaMalloc(&d_a, a_total);
-    if (st != cudaSuccess) return (int)st;
-    st = cudaMalloc(&d_b, b_total);
-    if (st != cudaSuccess) return (int)st;
-    st = cudaMalloc(&d_a_off, sizeof(uint32_t) * n_pairs);
-    if (st != cudaSuccess) return (int)st;
-    st = cudaMalloc(&d_b_off, sizeof(uint32_t) * n_pairs);
-    if (st != cudaSuccess) return (int)st;
-    st = cudaMalloc(&d_a_len, sizeof(uint32_t) * n_pairs);
-    if (st != cudaSuccess) return (int)st;
-    st = cudaMalloc(&d_b_len, sizeof(uint32_t) * n_pairs);
-    if (st != cudaSuccess) return (int)st;
-    st = cudaMalloc(&d_out, sizeof(CudaAlignmentResult) * n_pairs);
-    if (st != cudaSuccess) return (int)st;
-
-    cudaMemcpy(d_a, h_a.data(), a_total, cudaMemcpyHostToDevice);
-    cudaMemcpy(d_b, h_b.data(), b_total, cudaMemcpyHostToDevice);
-    cudaMemcpy(d_a_off, h_a_off.data(), sizeof(uint32_t) * n_pairs, cudaMemcpyHostToDevice);
-    cudaMemcpy(d_b_off, h_b_off.data(), sizeof(uint32_t) * n_pairs, cudaMemcpyHostToDevice);
-    cudaMemcpy(d_a_len, a_lens, sizeof(uint32_t) * n_pairs, cudaMemcpyHostToDevice);
-    cudaMemcpy(d_b_len, b_lens, sizeof(uint32_t) * n_pairs, cudaMemcpyHostToDevice);
+    kira_cuda::BatchBuffers<CudaAlignmentResult> device;
+    auto status = device.prepare(
+        h_a.data(), a_total, h_b.data(), b_total,
+        h_a_off.data(), h_b_off.data(), a_lens, b_lens, n_pairs
+    );
+    if (status != cudaSuccess) return static_cast<int>(status);
 
     const int block = 64;
     const int grid = (n_pairs + block - 1) / block;
     kernel_sw_gotoh<<<grid, block>>>(
-        d_a, d_a_off, d_a_len, d_b, d_b_off, d_b_len, n_pairs,
-        match_score, mismatch_score, gap_open, gap_extend, d_out
+        device.a.get(), device.a_off.get(), device.a_len.get(),
+        device.b.get(), device.b_off.get(), device.b_len.get(), n_pairs,
+        match_score, mismatch_score, gap_open, gap_extend, device.result.get()
     );
 
-    st = cudaDeviceSynchronize();
-    if (st == cudaSuccess) {
-        st = cudaMemcpy(out_results, d_out, sizeof(CudaAlignmentResult) * n_pairs, cudaMemcpyDeviceToHost);
-    }
-
-    cudaFree(d_out);
-    cudaFree(d_b_len);
-    cudaFree(d_a_len);
-    cudaFree(d_b_off);
-    cudaFree(d_a_off);
-    cudaFree(d_b);
-    cudaFree(d_a);
-
-    return (int)st;
+    status = cudaGetLastError();
+    if (status != cudaSuccess) return static_cast<int>(status);
+    status = cudaDeviceSynchronize();
+    if (status != cudaSuccess) return static_cast<int>(status);
+    return static_cast<int>(device.result.download(out_results, n_pairs));
+} catch (const std::bad_alloc&) {
+    return static_cast<int>(cudaErrorMemoryAllocation);
 }
 
 }  // extern "C"
