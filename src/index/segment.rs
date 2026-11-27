@@ -95,6 +95,12 @@ impl SegmentHandle {
             PgmIndexV2::build(as_u64_slice(&keys_map), 1024.max(keys_len / 64))?
         };
         let db = SeqDb::load(Path::new(&meta.db_path))?;
+        if meta.n_seqs != db.n_seqs() as u64 || meta.db_fingerprint != db.fingerprint() {
+            return Err(AppError::new(
+                ErrorKind::Validation,
+                format!("database contents changed for segment {segment_id}; rebuild the index"),
+            ));
+        }
 
         let storage = if dir.join("offsets_hot.u64").exists() {
             let codec_hot = read_codec_kind(&dir.join("codec_hot.json"))?;

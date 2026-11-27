@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::{AppError, ErrorKind, Result};
 use crate::index::learned::PgmIndexV2;
-use crate::index::manifest::load_manifest;
+use crate::index::manifest::{load_manifest, lock_index_writer};
 use crate::index::segment::{SegmentHandle, segment_dir};
 use crate::index::tune::pruning::{SegmentStats, write_segment_stats};
 use crate::index::tune::seed_policy::{SeedPolicy, choose_default_policy, write_seed_policy};
@@ -27,6 +27,7 @@ pub struct TuneMeta {
 }
 
 pub fn tune_index(cfg: &TuneConfig) -> Result<()> {
+    let _lock = lock_index_writer(&cfg.indexdir)?;
     let manifest = load_manifest(&cfg.indexdir)?;
 
     for seg in &manifest.segments {

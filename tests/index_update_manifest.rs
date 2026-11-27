@@ -47,15 +47,29 @@ fn update_index_appends_manifest_segment() {
         .expect("run build-index");
     assert!(b.status.success());
 
+    let original_manifest = std::fs::read(idx.join("manifest.json")).unwrap();
+    for (option, value) in [("--k", "6"), ("--m", "9"), ("--seed", "7")] {
+        let rejected = Command::new(bin())
+            .arg("update-index")
+            .arg(&idx)
+            .arg(&db2)
+            .args([option, value])
+            .output()
+            .unwrap();
+        assert!(!rejected.status.success());
+        assert!(String::from_utf8_lossy(&rejected.stderr).contains("conflict with index"));
+        assert_eq!(
+            std::fs::read(idx.join("manifest.json")).unwrap(),
+            original_manifest
+        );
+        assert!(!idx.join("segment_0001").exists());
+    }
+
     let u = Command::new(bin())
         .args([
             "update-index",
             idx.to_str().expect("utf8"),
             db2.to_str().expect("utf8"),
-            "--k",
-            "5",
-            "--m",
-            "8",
         ])
         .output()
         .expect("run update-index");
@@ -96,10 +110,6 @@ fn update_index_appends_manifest_segment() {
             idx.to_str().expect("utf8"),
             query.to_str().expect("utf8"),
             out_tsv.to_str().expect("utf8"),
-            "--k",
-            "5",
-            "--m",
-            "8",
             "--top-k",
             "1",
         ])
@@ -111,7 +121,7 @@ fn update_index_appends_manifest_segment() {
         String::from_utf8_lossy(&s.stderr)
     );
 
-    let hits = std::fs::read_to_string(out_tsv).expect("read hits");
+    let hits = std::fs::read_to_string(&out_tsv).expect("read hits");
     let first = hits.lines().next().expect("first hit");
     let cols: Vec<_> = first.split('\t').collect();
     assert_eq!(cols[0], "q_segment1");
@@ -119,4 +129,42 @@ fn update_index_appends_manifest_segment() {
     assert_eq!(cols[6], "1");
     assert_eq!(cols[8], "seq1");
     assert_eq!(cols[9], "0");
+    // Simulate a process exiting after the directory rename and before
+    // manifest publication. Later writers must skip that directory.
+    std::fs::create_dir(idx.join("segment_0002")).unwrap();
+    let append = || {
+        Command::new(bin())
+            .arg("update-index")
+            .arg(&idx)
+            .arg(&db2)
+            .spawn()
+            .unwrap()
+    };
+    let mut first = append();
+    let mut second = append();
+    assert!(first.wait().unwrap().success());
+    assert!(second.wait().unwrap().success());
+    let merged: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(idx.join("manifest.json")).unwrap()).unwrap();
+    let ids: Vec<_> = merged["segments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|segment| segment["segment_id"].as_u64().unwrap())
+        .collect();
+    assert_eq!(ids, [0, 1, 3, 4]);
+
+    let db_payload = db1.join("seqs.bin");
+    let mut changed = std::fs::read(&db_payload).unwrap();
+    changed[0] = b'T';
+    std::fs::write(&db_payload, changed).unwrap();
+    let rejected = Command::new(bin())
+        .arg("search-index")
+        .arg(&idx)
+        .arg(&query)
+        .arg(&out_tsv)
+        .output()
+        .unwrap();
+    assert!(!rejected.status.success());
+    assert!(String::from_utf8_lossy(&rejected.stderr).contains("database contents changed"));
 }

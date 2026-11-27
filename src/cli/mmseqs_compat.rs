@@ -186,10 +186,10 @@ pub struct SearchIndexArgs {
     pub indexdir: PathBuf,
     pub query_fasta: PathBuf,
     pub out_tsv: PathBuf,
-    #[arg(long, default_value_t = 14)]
-    pub k: usize,
-    #[arg(long, default_value_t = 20)]
-    pub m: usize,
+    #[arg(long)]
+    pub k: Option<usize>,
+    #[arg(long)]
+    pub m: Option<usize>,
     #[arg(long, default_value_t = 10)]
     pub top_k: usize,
     #[arg(long, default_value_t = 1)]
@@ -210,20 +210,20 @@ pub struct SearchIndexArgs {
     pub seed_policy: Option<SeedPolicyArg>,
     #[arg(long)]
     pub k_mer_size_set: Option<String>,
-    #[arg(long, default_value_t = 42)]
-    pub seed: u64,
+    #[arg(long)]
+    pub seed: Option<u64>,
 }
 
 #[derive(Debug, Args)]
 pub struct UpdateIndexArgs {
     pub indexdir: PathBuf,
     pub new_dbdir: PathBuf,
-    #[arg(long, default_value_t = 14)]
-    pub k: usize,
-    #[arg(long, default_value_t = 20)]
-    pub m: usize,
-    #[arg(long, default_value_t = 42)]
-    pub seed: u64,
+    #[arg(long)]
+    pub k: Option<usize>,
+    #[arg(long)]
+    pub m: Option<usize>,
+    #[arg(long)]
+    pub seed: Option<u64>,
     #[arg(long)]
     pub hot_df_threshold: Option<u32>,
     #[arg(long, value_enum, default_value_t = HotModeArg::Bp128)]

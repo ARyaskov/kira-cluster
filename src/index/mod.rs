@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use crate::error::Result;
+use crate::error::{AppError, ErrorKind, Result};
 use crate::index::manifest::Manifest;
 use crate::index::search::{Hit, SearchOpts, search_query_sequence};
 use crate::index::tune::seed_policy::{SeedPolicy, load_seed_policy};
@@ -38,8 +38,29 @@ impl IndexHandle {
     pub fn open(indexdir: &Path) -> Result<Self> {
         let manifest = manifest::load_manifest(indexdir)?;
         let mut segments = Vec::with_capacity(manifest.segments.len());
+        let mut next_global_id = 0u64;
         for seg in &manifest.segments {
-            segments.push(segment::SegmentHandle::open(indexdir, seg.segment_id)?);
+            let handle = segment::SegmentHandle::open(indexdir, seg.segment_id)?;
+            let expected = &manifest.parameters;
+            if handle.meta.segment_id != seg.segment_id
+                || handle.meta.global_seq_base != next_global_id
+                || handle.meta.k != expected.k
+                || handle.meta.m != expected.m
+                || handle.meta.seed != expected.seed
+                || handle.meta.seed_hash_version != expected.seed_hash_version
+                || handle.db.meta.dbtype != expected.dbtype
+            {
+                return Err(AppError::new(
+                    ErrorKind::Validation,
+                    format!("segment {} conflicts with index manifest", seg.segment_id),
+                ));
+            }
+            next_global_id = next_global_id
+                .checked_add(handle.meta.n_seqs)
+                .ok_or_else(|| {
+                    AppError::new(ErrorKind::Validation, "global sequence id space exhausted")
+                })?;
+            segments.push(handle);
         }
         let seed_policy = load_seed_policy(indexdir)?;
         Ok(Self {

@@ -505,9 +505,12 @@ pub fn run() -> Result<()> {
                 Some("nucleotide") => ScoringParams::nucleotide_default(),
                 _ => ScoringParams::protein_blosum62(),
             };
+            let params = &handle.manifest.parameters;
+            let k = args.k.unwrap_or(params.k);
+            let m = args.m.unwrap_or(params.m);
             let opts = SearchOpts {
-                k: args.k,
-                m: args.m,
+                k,
+                m,
                 top_k: args.top_k,
                 min_seed_hits: args.min_seed_hits,
                 min_identity: args.min_seq_id,
@@ -518,19 +521,19 @@ pub fn run() -> Result<()> {
                 work_budget: args.work_budget,
                 scoring,
                 backend,
-                seed: args.seed,
+                seed: args.seed.unwrap_or(params.seed),
                 seed_policy: resolve_seed_policy_mode(args.seed_policy)
                     .map(|mode| crate::index::tune::seed_policy::SeedPolicy {
                         mode,
                         k_values: vec![
-                            args.k.saturating_sub(1) as u32,
-                            args.k as u32,
-                            (args.k + 1) as u32,
+                            k.saturating_sub(1) as u32,
+                            k as u32,
+                            k.saturating_add(1) as u32,
                         ],
-                        m: args.m as u32,
+                        m: m as u32,
                         rules: crate::index::tune::seed_policy::SeedPolicyRules {
-                            short_query_use_k: args.k.saturating_sub(1) as u32,
-                            long_query_use_k: args.k as u32,
+                            short_query_use_k: k.saturating_sub(1) as u32,
+                            long_query_use_k: k as u32,
                         },
                     })
                     .or_else(|| handle.seed_policy.clone()),
@@ -550,15 +553,18 @@ pub fn run() -> Result<()> {
                 BuildIndexConfig {
                     dbdir: args.new_dbdir,
                     indexdir: args.indexdir.clone(),
-                    k: args.k,
-                    m: args.m,
-                    seed: args.seed,
+                    k: 0,
+                    m: 0,
+                    seed: 0,
                     hot_df_threshold: args.hot_df_threshold,
                     hot_mode: resolve_hot_mode(args.hot_mode),
                     legacy_uncompressed: args.legacy_uncompressed,
                     pgm_epsilon: args.pgm_epsilon,
                     seed_policy_mode: resolve_seed_policy_mode(args.seed_policy),
                 },
+                args.k,
+                args.m,
+                args.seed,
             )?;
             Ok(())
         }

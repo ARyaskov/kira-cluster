@@ -82,10 +82,13 @@ fn validate_search_opts(handle: &IndexHandle, opts: &SearchOpts) -> Result<()> {
             ));
         }
         if opts.m != seg.meta.m {
-            eprintln!(
-                "WARN KW2001 SEARCH_M_MISMATCH query_m={} index_m={} segment={}",
-                opts.m, seg.meta.m, seg.meta.segment_id
-            );
+            return Err(AppError::new(
+                ErrorKind::Validation,
+                format!(
+                    "search --m {} does not match index m {} (segment {})",
+                    opts.m, seg.meta.m, seg.meta.segment_id
+                ),
+            ));
         }
     }
     Ok(())

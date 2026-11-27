@@ -79,6 +79,18 @@ impl SeqDb {
         let names_map = map_readonly(&dbdir.join("names.bin"))?;
         let seqs_map = map_readonly(&dbdir.join("seqs.bin"))?;
         let names = decode_names(&names_map, &name_offsets)?;
+        if n > u32::MAX as usize
+            || seq_offsets.iter().zip(&seq_lens).any(|(&start, &len)| {
+                start
+                    .checked_add(u64::from(len))
+                    .is_none_or(|end| end > seqs_map.len() as u64)
+            })
+        {
+            return Err(AppError::new(
+                ErrorKind::Validation,
+                "invalid sequence database offsets or count",
+            ));
+        }
 
         Ok(Self {
             meta,
@@ -106,6 +118,25 @@ impl SeqDb {
 
     pub fn name(&self, seq_id: u32) -> &str {
         &self.names[seq_id as usize]
+    }
+
+    pub(crate) fn fingerprint(&self) -> u64 {
+        let mut hash = crate::simd::hash_bytes32(self.meta.dbtype.as_bytes());
+        for id in 0..self.n_seqs() as u32 {
+            let name = self.name(id).as_bytes();
+            let seq = self.seq(id);
+            for bytes in [
+                &(name.len() as u64).to_le_bytes()[..],
+                name,
+                &self.seq_len(id).to_le_bytes()[..],
+                seq,
+            ] {
+                for &byte in bytes {
+                    hash = (hash ^ u64::from(byte)).wrapping_mul(0x100000001b3);
+                }
+            }
+        }
+        hash
     }
 
     pub fn default_kmer_size(&self) -> usize {

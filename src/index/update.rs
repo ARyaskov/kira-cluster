@@ -1,33 +1,69 @@
-use std::fs;
 use std::path::Path;
 
-use crate::error::{AppError, Result};
-use crate::index::build::{BuildIndexConfig, build_next_segment};
-use crate::index::manifest::{ManifestSegment, load_manifest, save_manifest};
+use crate::cluster::SeqDb;
+use crate::error::{AppError, ErrorKind, Result};
+use crate::index::build::{BuildIndexConfig, publish_segment};
+use crate::index::manifest::{
+    ManifestSegment, load_manifest, lock_index_writer, next_segment_id, save_manifest,
+};
 use crate::index::segment::load_segment_meta;
 
-pub fn update_index(indexdir: &Path, cfg: BuildIndexConfig) -> Result<u32> {
-    fs::create_dir_all(indexdir)
-        .map_err(|e| AppError::io(format!("create dir {}", indexdir.display()), e))?;
-
+pub fn update_index(
+    indexdir: &Path,
+    mut cfg: BuildIndexConfig,
+    k: Option<usize>,
+    m: Option<usize>,
+    seed: Option<u64>,
+) -> Result<u32> {
+    let _lock = lock_index_writer(indexdir)?;
     let mut manifest = load_manifest(indexdir)?;
-    let global_seq_base = next_global_seq_base(indexdir, &manifest.segments)?;
-    let seg_id = build_next_segment(&cfg, &manifest, global_seq_base)?;
+    cfg.indexdir = indexdir.to_owned();
+    cfg.k = k.unwrap_or(manifest.parameters.k);
+    cfg.m = m.unwrap_or(manifest.parameters.m);
+    cfg.seed = seed.unwrap_or(manifest.parameters.seed);
 
+    let db = SeqDb::load(&cfg.dbdir)?;
+    if cfg.parameters(&db) != manifest.parameters {
+        return Err(AppError::new(
+            ErrorKind::Validation,
+            format!(
+                "update parameters {:?} conflict with index {:?}",
+                cfg.parameters(&db),
+                manifest.parameters
+            ),
+        ));
+    }
+
+    let mut global_seq_base = 0;
+    for seg in &manifest.segments {
+        let meta = load_segment_meta(indexdir, seg.segment_id)?;
+        if meta.global_seq_base != global_seq_base
+            || meta.k != manifest.parameters.k
+            || meta.m != manifest.parameters.m
+            || meta.seed != manifest.parameters.seed
+        {
+            return Err(AppError::new(
+                ErrorKind::Validation,
+                format!("segment {} conflicts with index manifest", seg.segment_id),
+            ));
+        }
+        global_seq_base = meta
+            .global_seq_base
+            .checked_add(meta.n_seqs)
+            .ok_or_else(|| {
+                AppError::new(ErrorKind::Validation, "global sequence id space exhausted")
+            })?;
+    }
+    global_seq_base
+        .checked_add(db.n_seqs() as u64)
+        .ok_or_else(|| {
+            AppError::new(ErrorKind::Validation, "global sequence id space exhausted")
+        })?;
+    let seg_id = next_segment_id(indexdir, &manifest.segments)?;
+    publish_segment(&cfg, &db, seg_id, global_seq_base)?;
     manifest
         .segments
         .push(ManifestSegment { segment_id: seg_id });
-    manifest.segments.sort_by_key(|s| s.segment_id);
     save_manifest(indexdir, &manifest)?;
-
     Ok(seg_id)
-}
-
-fn next_global_seq_base(indexdir: &Path, segments: &[ManifestSegment]) -> Result<u64> {
-    let mut next = 0u64;
-    for seg in segments {
-        let meta = load_segment_meta(indexdir, seg.segment_id)?;
-        next = next.max(meta.global_seq_base.saturating_add(meta.n_seqs));
-    }
-    Ok(next)
 }

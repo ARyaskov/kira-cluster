@@ -9,7 +9,10 @@ use crate::index::bloom::BloomFilter;
 use crate::index::codec::simd_dispatch::preferred_codec_for_cold;
 use crate::index::codec::{CodecKind, delta_encode};
 use crate::index::learned::PgmIndexV2;
-use crate::index::manifest::{Manifest, ManifestSegment, next_segment_id, save_manifest};
+use crate::index::manifest::{
+    IndexParameters, MANIFEST_VERSION, Manifest, ManifestSegment, lock_index_writer, manifest_path,
+    next_segment_id, save_manifest,
+};
 use crate::index::segment::{SegmentMeta, segment_dir, write_codec_meta, write_segment_meta};
 use crate::index::tier::{HotMode, TierAssignment, assign_tiers};
 use crate::index::tune::pruning::{SegmentStats, write_segment_stats};
@@ -31,10 +34,16 @@ pub struct BuildIndexConfig {
 }
 
 pub fn build_fresh_index(cfg: &BuildIndexConfig) -> Result<u32> {
-    fs::create_dir_all(&cfg.indexdir)
-        .map_err(|e| AppError::io(format!("create dir {}", cfg.indexdir.display()), e))?;
-    let id = 0;
-    build_segment_with_global_base(cfg, id, 0)?;
+    let _lock = lock_index_writer(&cfg.indexdir)?;
+    if manifest_path(&cfg.indexdir).try_exists()? {
+        return Err(AppError::new(
+            ErrorKind::Validation,
+            "index already exists; use update-index or choose a new directory",
+        ));
+    }
+    let db = SeqDb::load(&cfg.dbdir)?;
+    let id = next_segment_id(&cfg.indexdir, &[])?;
+    publish_segment(cfg, &db, id, 0)?;
     write_seed_policy(
         &cfg.indexdir,
         &SeedPolicy {
@@ -45,7 +54,7 @@ pub fn build_fresh_index(cfg: &BuildIndexConfig) -> Result<u32> {
             k_values: vec![
                 (cfg.k.saturating_sub(1)) as u32,
                 cfg.k as u32,
-                (cfg.k + 1) as u32,
+                cfg.k.saturating_add(1) as u32,
             ],
             m: cfg.m as u32,
             rules: crate::index::tune::seed_policy::SeedPolicyRules {
@@ -55,30 +64,51 @@ pub fn build_fresh_index(cfg: &BuildIndexConfig) -> Result<u32> {
         },
     )?;
     let manifest = Manifest {
-        version: 1,
+        version: MANIFEST_VERSION,
         index_name: "kira-index".to_string(),
+        parameters: cfg.parameters(&db),
         segments: vec![ManifestSegment { segment_id: id }],
     };
     save_manifest(&cfg.indexdir, &manifest)?;
     Ok(id)
 }
 
-pub fn build_next_segment(
+impl BuildIndexConfig {
+    pub(crate) fn parameters(&self, db: &SeqDb) -> IndexParameters {
+        IndexParameters {
+            dbtype: db.meta.dbtype.clone(),
+            seed_hash_version: SEED_HASH_VERSION,
+            k: self.k,
+            m: self.m,
+            seed: self.seed,
+        }
+    }
+}
+
+/// The caller holds the index writer lock until the manifest is published.
+pub(crate) fn publish_segment(
     cfg: &BuildIndexConfig,
-    manifest: &Manifest,
+    db: &SeqDb,
+    segment_id: u32,
     global_seq_base: u64,
-) -> Result<u32> {
-    let id = next_segment_id(manifest);
-    build_segment_with_global_base(cfg, id, global_seq_base)?;
-    Ok(id)
+) -> Result<()> {
+    let final_dir = segment_dir(&cfg.indexdir, segment_id);
+    let staging = final_dir.with_extension("staging");
+    fs::create_dir(&staging)?;
+    let published = build_segment(cfg, db, &staging, segment_id, global_seq_base).and_then(|()| {
+        fs::rename(&staging, &final_dir)
+            .map_err(|e| AppError::io(format!("publish segment {}", final_dir.display()), e))
+    });
+    if published.is_err() {
+        let _ = fs::remove_dir_all(&staging);
+    }
+    published
 }
 
-pub fn build_segment(cfg: &BuildIndexConfig, segment_id: u32) -> Result<()> {
-    build_segment_with_global_base(cfg, segment_id, 0)
-}
-
-fn build_segment_with_global_base(
+fn build_segment(
     cfg: &BuildIndexConfig,
+    db: &SeqDb,
+    seg_dir: &Path,
     segment_id: u32,
     global_seq_base: u64,
 ) -> Result<()> {
@@ -93,7 +123,6 @@ fn build_segment_with_global_base(
         ));
     }
 
-    let db = SeqDb::load(&cfg.dbdir)?;
     let mut pairs: Vec<(u64, u32)> = Vec::new();
 
     let alphabet = SeedAlphabet::for_db(&db.meta.dbtype);
@@ -128,19 +157,15 @@ fn build_segment_with_global_base(
         .unwrap_or(((db.n_seqs() as u32) / 64).max(32));
     let tiers = assign_tiers(&dfs, hot_df_threshold);
 
-    let seg_dir = segment_dir(&cfg.indexdir, segment_id);
-    fs::create_dir_all(&seg_dir)
-        .map_err(|e| AppError::io(format!("create dir {}", seg_dir.display()), e))?;
-
     write_atomic(&seg_dir.join("keys.u64"), &u64_to_bytes(&keys))?;
 
     let pgm = PgmIndexV2::build(&keys, cfg.pgm_epsilon.max(1))?;
-    pgm.save_to_segment(&seg_dir)?;
+    pgm.save_to_segment(seg_dir)?;
 
     if cfg.legacy_uncompressed {
-        write_legacy_postings(&seg_dir, &postings_lists)?;
+        write_legacy_postings(seg_dir, &postings_lists)?;
     } else {
-        write_compressed_postings(&seg_dir, &postings_lists, &dfs, &tiers, cfg.hot_mode)?;
+        write_compressed_postings(seg_dir, &postings_lists, &dfs, &tiers, cfg.hot_mode)?;
         write_atomic(&seg_dir.join("df.u32"), &u32_to_bytes(&dfs))?;
 
         let bloom = BloomFilter::build(&keys, 10, 7, cfg.seed ^ 0xB100B100);
@@ -152,15 +177,21 @@ fn build_segment_with_global_base(
     }
 
     let stats = SegmentStats::from_data(segment_id, db.n_seqs() as u64, &keys, &dfs);
-    write_segment_stats(&seg_dir, &stats)?;
+    write_segment_stats(seg_dir, &stats)?;
 
-    let db_fp = db_fingerprint(&cfg.dbdir)?;
+    let db_path = cfg
+        .dbdir
+        .canonicalize()
+        .map_err(|e| AppError::io(format!("resolve database path {}", cfg.dbdir.display()), e))?;
     let meta = SegmentMeta {
         version: 2,
         seed_hash_version: SEED_HASH_VERSION,
         segment_id,
-        db_fingerprint: db_fp,
-        db_path: cfg.dbdir.to_string_lossy().to_string(),
+        db_fingerprint: db.fingerprint(),
+        db_path: db_path
+            .to_str()
+            .ok_or_else(|| AppError::new(ErrorKind::Validation, "database path is not UTF-8"))?
+            .to_owned(),
         k: cfg.k,
         m: cfg.m,
         seed: cfg.seed,
@@ -176,7 +207,7 @@ fn build_segment_with_global_base(
         },
         codec_cold: preferred_codec_for_cold().name().to_string(),
     };
-    write_segment_meta(&seg_dir, &meta)?;
+    write_segment_meta(seg_dir, &meta)?;
 
     Ok(())
 }
@@ -252,12 +283,6 @@ fn write_compressed_postings(
     write_codec_meta(seg_dir, "codec_cold.json", codec_cold)?;
 
     Ok(())
-}
-
-fn db_fingerprint(dbdir: &Path) -> Result<u64> {
-    let bytes = std::fs::read(dbdir.join("meta.json"))
-        .map_err(|e| AppError::io(format!("read {}/meta.json", dbdir.display()), e))?;
-    Ok(crate::simd::hash_bytes32(&bytes))
 }
 
 fn u64_to_bytes(v: &[u64]) -> Vec<u8> {
