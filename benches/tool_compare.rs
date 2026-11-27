@@ -1,6 +1,6 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
-use std::io::{BufReader, Error, ErrorKind, Result};
+use std::io::{BufReader, Error, ErrorKind, Result, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
@@ -50,9 +50,13 @@ fn main() -> Result<()> {
                 &base.with_extension("tsv"),
                 Path::new("target/bench-tools"),
                 required,
+                Some((
+                    &base.with_extension("queries.fasta"),
+                    &base.with_extension("queries.tsv"),
+                )),
             )?;
         }
-    } else if let [kind, input, truth, output] = args.as_slice() {
+    } else if let [kind, input, truth, output, evaluation @ ..] = args.as_slice() {
         let dataset = match kind.to_str() {
             Some("protein") => Dataset::Protein,
             Some("nucleotide") => Dataset::Nucleotide,
@@ -63,17 +67,28 @@ fn main() -> Result<()> {
                 ));
             }
         };
+        let queries = match evaluation {
+            [] => None,
+            [fasta, labels] => Some((Path::new(fasta), Path::new(labels))),
+            _ => {
+                return Err(Error::new(
+                    ErrorKind::InvalidInput,
+                    "provide both query FASTA and query labels",
+                ));
+            }
+        };
         run_dataset(
             dataset,
             Path::new(input),
             Path::new(truth),
             Path::new(output),
             required,
+            queries,
         )?;
     } else {
         return Err(Error::new(
             ErrorKind::InvalidInput,
-            "usage: tool_compare [protein|nucleotide INPUT_FASTA TRUTH_TSV OUTPUT_DIR]",
+            "usage: tool_compare [protein|nucleotide INPUT_FASTA TRUTH_TSV OUTPUT_DIR [QUERY_FASTA QUERY_TRUTH_TSV]]",
         ));
     }
     Ok(())
@@ -85,6 +100,7 @@ fn run_dataset(
     reference: &Path,
     root: &Path,
     required: bool,
+    evaluation: Option<(&Path, &Path)>,
 ) -> Result<()> {
     let truth = read_membership(
         BufReader::new(File::open(reference)?),
@@ -142,20 +158,42 @@ fn run_dataset(
             "1",
         ]);
     let measured = measure(clustering)?;
-    check(
-        Command::new(&kira)
-            .arg("build-index")
-            .arg(&db)
-            .arg(&db_index)
-            .args(["--k", "7", "--m", "64"]),
-    )?;
-    let recall_at_2 = search_recall(&db_index, input, &truth)?;
+    let recall_at_2 = if let Some((queries, query_labels)) = evaluation {
+        check(
+            Command::new(&kira)
+                .arg("build-index")
+                .arg(&db)
+                .arg(&db_index)
+                .args([
+                    "--k",
+                    "7",
+                    "--m",
+                    "64",
+                    "--seed-alphabet",
+                    if matches!(dataset, Dataset::Protein) {
+                        "dayhoff6"
+                    } else {
+                        "exact"
+                    },
+                ]),
+        )?;
+        Some(search_recall(
+            &db_index,
+            input,
+            &truth,
+            queries,
+            query_labels,
+            &work,
+        )?)
+    } else {
+        None
+    };
     let runtime = Runtime {
         dataset,
         tool: "kira-cluster",
         version: env!("CARGO_PKG_VERSION"),
         measured,
-        recall_at_2: Some(recall_at_2),
+        recall_at_2,
     };
     runtime.report(
         &result.join("clusters.tsv"),
@@ -163,7 +201,10 @@ fn run_dataset(
         &truth,
         required,
     )?;
-    if required && recall_at_2 < 0.95 {
+    if let Some(recall_at_2) = recall_at_2
+        && required
+        && recall_at_2 < 0.95
+    {
         return Err(Error::other(format!(
             "{} indexed search recall@2 was {recall_at_2:.6}",
             dataset.name()
@@ -445,35 +486,117 @@ fn compare_partitions(truth: &Membership, found: &Membership) -> Result<Metrics>
     })
 }
 
-fn search_recall(index: &Path, input: &Path, truth: &Membership) -> Result<f64> {
+fn load_queries(
+    input: &Path,
+    queries: &Path,
+    labels: &Membership,
+) -> Result<BTreeMap<String, Vec<u8>>> {
+    let mut by_id = BTreeMap::new();
+    parse_fasta(queries, |header, query| {
+        let id = header.split_whitespace().next().unwrap_or_default();
+        if by_id.insert(id.to_owned(), query).is_some() {
+            return Err(Error::new(ErrorKind::InvalidData, "duplicate held-out query ID").into());
+        }
+        Ok(())
+    })
+    .map_err(Error::other)?;
+    if labels.is_empty() || !labels.keys().eq(by_id.keys()) {
+        return Err(Error::new(
+            ErrorKind::InvalidData,
+            "held-out query IDs differ from labels",
+        ));
+    }
+    let residues: BTreeSet<_> = by_id.values().map(Vec::as_slice).collect();
+    parse_fasta(input, |_, sequence| {
+        if residues.contains(sequence.as_slice()) {
+            return Err(Error::new(
+                ErrorKind::InvalidData,
+                "held-out query has an exact database match",
+            )
+            .into());
+        }
+        Ok(())
+    })
+    .map_err(Error::other)?;
+    Ok(by_id)
+}
+
+fn search_recall(
+    index: &Path,
+    input: &Path,
+    truth: &Membership,
+    queries: &Path,
+    query_labels: &Path,
+    output: &Path,
+) -> Result<f64> {
+    let labels = read_membership(
+        BufReader::new(File::open(query_labels)?),
+        ClusterEncoding::Mmseqs,
+    )?;
+    if labels.keys().any(|id| truth.contains_key(id)) {
+        return Err(Error::new(
+            ErrorKind::InvalidData,
+            "held-out query ID is present in the index truth",
+        ));
+    }
+    let queries = load_queries(input, queries, &labels)?;
     let handle = IndexHandle::open(index).map_err(Error::other)?;
     let mut opts = handle.search_options();
     opts.alignment_mode = SearchAlignment::Sensitive;
+    opts.min_identity = 0.75;
     opts.top_k = 2;
     let mut cluster_sizes = BTreeMap::new();
     for label in truth.values() {
         *cluster_sizes.entry(label).or_insert(0u64) += 1;
     }
-    let mut relevant = 0u64;
-    let mut found = 0u64;
-    parse_fasta(input, |header, query| {
-        let id = header.split_whitespace().next().unwrap_or_default();
-        if let Some(label) = truth.get(id) {
-            relevant += cluster_sizes[label];
-            for hit in handle.search(&query, &opts)? {
-                let hit_id = hit
-                    .target_name
-                    .split_whitespace()
-                    .next()
-                    .unwrap_or_default();
-                found += u64::from(truth.get(hit_id) == Some(label));
-            }
+    let mut report = File::create(output.join("search_quality.tsv"))?;
+    writeln!(
+        report,
+        "query\tpostings_budget\talignment_cell_budget\trelevant\tfound\trecall_at_2"
+    )?;
+    let mut recall = 0.0;
+    for (postings, cells) in [
+        (0, 0),
+        (8, 20_000),
+        (opts.work_budget, opts.alignment_cell_budget),
+    ] {
+        opts.work_budget = postings;
+        opts.alignment_cell_budget = cells;
+        let mut relevant = 0;
+        let mut found = 0;
+        for (id, query) in &queries {
+            let label = &labels[id];
+            let count = cluster_sizes.get(label).copied().ok_or_else(|| {
+                Error::new(
+                    ErrorKind::InvalidData,
+                    format!("no indexed sequences for query label {label:?}"),
+                )
+            })?;
+            let hits = handle.search(query, &opts).map_err(Error::other)?;
+            let matches = hits
+                .iter()
+                .filter(|hit| {
+                    let hit_id = hit
+                        .target_name
+                        .split_whitespace()
+                        .next()
+                        .unwrap_or_default();
+                    truth.get(hit_id) == Some(label)
+                })
+                .count() as u64;
+            relevant += count;
+            found += matches;
+            writeln!(
+                report,
+                "{id}\t{postings}\t{cells}\t{count}\t{matches}\t{:.6}",
+                matches as f64 / count as f64
+            )?;
         }
-        Ok(())
-    })
-    .map_err(Error::other)?;
-    if relevant == 0 {
-        return Err(Error::new(ErrorKind::InvalidData, "no labeled queries"));
+        recall = found as f64 / relevant as f64;
+        writeln!(
+            report,
+            "ALL\t{postings}\t{cells}\t{relevant}\t{found}\t{recall:.6}"
+        )?;
     }
-    Ok(found as f64 / relevant as f64)
+    Ok(recall)
 }

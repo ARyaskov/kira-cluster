@@ -208,9 +208,14 @@ into a new index directory from their sequence databases. The sequence database 
 - If GPU is requested but unavailable, deterministic warning `KW2001 GPU_BACKEND_UNAVAILABLE_FALLBACK cuda` is emitted and CPU fallback is used.
 - `tool_compare` checks cluster membership against labeled protein and
   nucleotide fixtures and reports pairwise precision, recall, singleton
-  fraction, and Kira recall@2. Custom comparisons require a two-column
-  cluster-label/member-ID reference TSV. Set `KIRA_REQUIRE_EXTERNAL=1` to
-  require external tools and enforce fixture quality thresholds.
+  fraction, and Kira recall@2 on held-out queries with shifts, indels and
+  conservative substitutions. The default search profile uses a 0.75 identity
+  threshold and Dayhoff-6 seeds for proteins. Each run writes
+  `search_quality.tsv` with per-query and aggregate recall at three work budgets.
+  Custom comparisons take a cluster-label/member-ID reference TSV and allow
+  two optional trailing arguments for held-out FASTA and cluster-label/query-ID
+  TSV. Set `KIRA_REQUIRE_EXTERNAL=1` to require external tools and enforce
+  fixture quality thresholds.
 - The comparison uses bidirectional coverage of 0.8, identity of 0.9, and one
   thread. MMseqs2 uses aligned identity, CD-HIT/CD-HIT-EST use local identity,
   and VSEARCH uses internal identity (definition 2) on the nucleotide fixture.
