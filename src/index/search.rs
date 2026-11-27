@@ -221,7 +221,7 @@ pub(crate) fn search_query_sequence(
             alphabet,
             &mut work,
             &mut plus_hits,
-        );
+        )?;
     }
     if opts.strand != SearchStrand::Plus {
         let reverse: Vec<_> = query.iter().rev().map(|&base| complement(base)).collect();
@@ -233,7 +233,7 @@ pub(crate) fn search_query_sequence(
             alphabet,
             &mut work,
             &mut minus_hits,
-        );
+        )?;
         for hit in &mut minus_hits {
             hit.strand = HitStrand::Minus;
             let span = hit.alignment.query;
@@ -280,7 +280,7 @@ fn search_orientation(
     alphabet: SeedAlphabet,
     work: &mut QueryWork,
     out_hits: &mut Vec<Hit>,
-) {
+) -> Result<()> {
     let effective_k = opts.k;
     let seeds = extract_seeds(query, 0, effective_k, opts.m, alphabet);
     let selected_seeds = adaptive_seed_subset(&seeds, segments, opts);
@@ -300,7 +300,7 @@ fn search_orientation(
                 work.budget_limited = true;
                 continue;
             }
-            let Some(postings) = seg.postings_for_key_index(idx, opts.backend) else {
+            let Some(postings) = seg.postings_for_key_index(idx, opts.backend)? else {
                 continue;
             };
             work.postings_read += u64::from(df);
@@ -394,6 +394,7 @@ fn search_orientation(
     if out_hits.len() > opts.top_k {
         out_hits.truncate(opts.top_k);
     }
+    Ok(())
 }
 
 fn adaptive_seed_subset(

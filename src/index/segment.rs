@@ -10,7 +10,6 @@ use crate::index::bloom::{BloomFilter, BloomMeta};
 use crate::index::codec::simd_dispatch::decode_bp128_simd;
 use crate::index::codec::{CodecKind, delta_decode};
 use crate::index::learned::PgmIndexV2;
-use crate::index::tier::HotMode;
 use crate::io::atomic::write_atomic;
 use crate::io::mmap::map_readonly;
 use crate::simd::SimdBackend;
@@ -56,6 +55,41 @@ pub struct SegmentSeqRef<'a> {
     pub name: &'a str,
 }
 
+enum HotCodec {
+    Skip,
+    Packed(CodecKind),
+    #[cfg(feature = "roaring")]
+    Roaring,
+}
+
+impl HotCodec {
+    fn name(&self) -> &'static str {
+        match self {
+            Self::Skip => "skip",
+            Self::Packed(codec) => codec.name(),
+            #[cfg(feature = "roaring")]
+            Self::Roaring => "roaring",
+        }
+    }
+
+    fn from_meta(path: &Path, mode: &str) -> Result<Self> {
+        if mode == "skip" {
+            return Ok(Self::Skip);
+        }
+        let name = read_codec_name(path)?;
+        if name == "roaring" {
+            #[cfg(feature = "roaring")]
+            return Ok(Self::Roaring);
+            #[cfg(not(feature = "roaring"))]
+            return Err(AppError::new(
+                ErrorKind::Unsupported,
+                "ROARING_FEATURE_NOT_ENABLED",
+            ));
+        }
+        parse_codec_kind(&name).map(Self::Packed)
+    }
+}
+
 enum SegmentStorage {
     Legacy {
         offsets_map: Mmap,
@@ -69,9 +103,8 @@ enum SegmentStorage {
         offsets_cold_map: Mmap,
         postings_hot_map: Mmap,
         postings_cold_map: Mmap,
-        codec_hot: CodecKind,
+        codec_hot: HotCodec,
         codec_cold: CodecKind,
-        hot_mode: HotMode,
         bloom: Option<BloomFilter>,
     },
 }
@@ -105,13 +138,8 @@ impl SegmentHandle {
         }
 
         let storage = if dir.join("offsets_hot.u64").exists() {
-            let codec_hot = read_codec_kind(&dir.join("codec_hot.json"))?;
-            let codec_cold = read_codec_kind(&dir.join("codec_cold.json"))?;
-            let hot_mode = match meta.hot_mode.as_str() {
-                "skip" => HotMode::Skip,
-                "roaring" => HotMode::Roaring,
-                _ => HotMode::Bp128,
-            };
+            let codec_hot = HotCodec::from_meta(&dir.join("codec_hot.json"), &meta.hot_mode)?;
+            let codec_cold = parse_codec_kind(&read_codec_name(&dir.join("codec_cold.json"))?)?;
             let bloom = if dir.join("bloom_meta.json").exists() && dir.join("bloom.bin").exists() {
                 let mm = map_readonly(&dir.join("bloom_meta.json"))?;
                 let meta: BloomMeta = serde_json::from_slice(&mm).map_err(|e| {
@@ -134,7 +162,6 @@ impl SegmentHandle {
                 postings_cold_map: map_readonly(&dir.join("postings_cold.bin"))?,
                 codec_hot,
                 codec_cold,
-                hot_mode,
                 bloom,
             }
         } else {
@@ -228,7 +255,11 @@ impl SegmentHandle {
         }
     }
 
-    pub fn postings_for_key_index(&self, idx: usize, backend: SimdBackend) -> Option<Vec<u32>> {
+    pub fn postings_for_key_index(
+        &self,
+        idx: usize,
+        backend: SimdBackend,
+    ) -> Result<Option<Vec<u32>>> {
         match &self.storage {
             SegmentStorage::Legacy {
                 offsets_map,
@@ -238,7 +269,7 @@ impl SegmentHandle {
                 let posts = as_u32_slice(postings_map);
                 let start = offs[idx] as usize;
                 let end = offs[idx + 1] as usize;
-                Some(posts[start..end].to_vec())
+                Ok(Some(posts[start..end].to_vec()))
             }
             SegmentStorage::Tiered {
                 tiers_map,
@@ -249,7 +280,6 @@ impl SegmentHandle {
                 postings_cold_map,
                 codec_hot,
                 codec_cold,
-                hot_mode,
                 ..
             } => {
                 let tiers = tiers_map.as_ref();
@@ -258,20 +288,36 @@ impl SegmentHandle {
                 let tier_idx = tier_pos[idx] as usize;
 
                 if tier == 1 {
-                    if *hot_mode == HotMode::Skip {
-                        return None;
+                    if matches!(codec_hot, HotCodec::Skip) {
+                        return Ok(None);
                     }
                     let offs = as_u64_slice(offsets_hot_map);
                     let start = offs[tier_idx] as usize;
                     let end = offs[tier_idx + 1] as usize;
                     let encoded = &postings_hot_map[start..end];
-                    Some(decode_postings(*codec_hot, encoded, backend))
+                    match codec_hot {
+                        HotCodec::Skip => Ok(None),
+                        HotCodec::Packed(codec) => {
+                            Ok(Some(decode_postings(*codec, encoded, backend)))
+                        }
+                        #[cfg(feature = "roaring")]
+                        HotCodec::Roaring => {
+                            let bitmap = roaring::RoaringBitmap::deserialize_from(encoded)
+                                .map_err(|e| {
+                                    AppError::new(
+                                        ErrorKind::Parse,
+                                        format!("decode Roaring postings: {e}"),
+                                    )
+                                })?;
+                            Ok(Some(bitmap.into_iter().collect()))
+                        }
+                    }
                 } else {
                     let offs = as_u64_slice(offsets_cold_map);
                     let start = offs[tier_idx] as usize;
                     let end = offs[tier_idx + 1] as usize;
                     let encoded = &postings_cold_map[start..end];
-                    Some(decode_postings(*codec_cold, encoded, backend))
+                    Ok(Some(decode_postings(*codec_cold, encoded, backend)))
                 }
             }
         }
@@ -290,21 +336,31 @@ fn decode_postings(codec: CodecKind, encoded: &[u8], backend: SimdBackend) -> Ve
     ids
 }
 
-fn read_codec_kind(path: &Path) -> Result<CodecKind> {
+fn read_codec_name(path: &Path) -> Result<String> {
     let mm = map_readonly(path)?;
     let meta: CodecMeta = serde_json::from_slice(&mm)
         .map_err(|e| AppError::new(ErrorKind::Parse, format!("parse {}: {e}", path.display())))?;
-    CodecKind::from_name(&meta.codec)
-        .ok_or_else(|| AppError::new(ErrorKind::Parse, format!("unknown codec {}", meta.codec)))
+    Ok(meta.codec)
+}
+
+fn parse_codec_kind(name: &str) -> Result<CodecKind> {
+    CodecKind::from_name(name)
+        .ok_or_else(|| AppError::new(ErrorKind::Parse, format!("unknown codec {name}")))
 }
 
 fn as_u64_slice(map: &Mmap) -> &[u64] {
-    // SAFETY: backing bytes are generated by this program as little-endian u64 table.
+    if map.is_empty() {
+        return &[];
+    }
+    // SAFETY: mmap starts at a page boundary and nonempty tables store u64s.
     unsafe { std::slice::from_raw_parts(map.as_ptr() as *const u64, map.len() / 8) }
 }
 
 fn as_u32_slice(map: &Mmap) -> &[u32] {
-    // SAFETY: backing bytes are generated by this program as little-endian u32 table.
+    if map.is_empty() {
+        return &[];
+    }
+    // SAFETY: mmap starts at a page boundary and nonempty tables store u32s.
     unsafe { std::slice::from_raw_parts(map.as_ptr() as *const u32, map.len() / 4) }
 }
 
@@ -335,9 +391,9 @@ pub fn write_segment_meta(dir: &Path, meta: &SegmentMeta) -> Result<()> {
     write_atomic(&dir.join("segment_meta.json"), &bytes)
 }
 
-pub fn write_codec_meta(dir: &Path, name: &str, codec: CodecKind) -> Result<()> {
+pub fn write_codec_meta(dir: &Path, name: &str, codec: &str) -> Result<()> {
     let meta = CodecMeta {
-        codec: codec.name().to_string(),
+        codec: codec.to_owned(),
     };
     let bytes = serde_json::to_vec_pretty(&meta)
         .map_err(|e| AppError::new(ErrorKind::Internal, format!("serialize codec meta: {e}")))?;

@@ -200,11 +200,7 @@ fn build_segment(
         compressed: !cfg.storage.legacy_uncompressed,
         hot_df_threshold,
         hot_mode: cfg.storage.hot_mode.as_str().to_string(),
-        codec_hot: if cfg.storage.hot_mode == HotMode::Skip {
-            "skip".to_string()
-        } else {
-            CodecKind::Bp128.name().to_string()
-        },
+        codec_hot: cfg.storage.hot_mode.as_str().to_owned(),
         codec_cold: preferred_codec_for_cold().name().to_string(),
     };
     write_segment_meta(seg_dir, &meta)?;
@@ -253,14 +249,23 @@ fn write_compressed_postings(
                 tiers_u8.push(1);
                 tier_pos.push(hot_idx);
                 hot_idx += 1;
-                if hot_mode == HotMode::Skip {
-                    offs_hot.push(post_hot.len() as u64);
-                } else {
-                    let start = post_hot.len();
-                    codec_hot.encode(&gaps, &mut post_hot);
-                    let _ = start;
-                    offs_hot.push(post_hot.len() as u64);
+                match hot_mode {
+                    HotMode::Skip => {}
+                    HotMode::Bp128 => codec_hot.encode(&gaps, &mut post_hot),
+                    HotMode::Roaring => {
+                        #[cfg(feature = "roaring")]
+                        {
+                            let bitmap: roaring::RoaringBitmap = list.iter().copied().collect();
+                            bitmap.serialize_into(&mut post_hot)?;
+                        }
+                        #[cfg(not(feature = "roaring"))]
+                        return Err(AppError::new(
+                            ErrorKind::Unsupported,
+                            "ROARING_FEATURE_NOT_ENABLED",
+                        ));
+                    }
                 }
+                offs_hot.push(post_hot.len() as u64);
             }
             TierAssignment::Cold => {
                 tiers_u8.push(0);
@@ -279,8 +284,8 @@ fn write_compressed_postings(
     write_atomic(&seg_dir.join("postings_hot.bin"), &post_hot)?;
     write_atomic(&seg_dir.join("postings_cold.bin"), &post_cold)?;
 
-    write_codec_meta(seg_dir, "codec_hot.json", codec_hot)?;
-    write_codec_meta(seg_dir, "codec_cold.json", codec_cold)?;
+    write_codec_meta(seg_dir, "codec_hot.json", hot_mode.as_str())?;
+    write_codec_meta(seg_dir, "codec_cold.json", codec_cold.name())?;
 
     Ok(())
 }
