@@ -218,8 +218,10 @@ pub struct SearchIndexArgs {
     pub prune_df_quantile: f32,
     #[arg(long, default_value_t = 128)]
     pub max_seeds_per_query: u32,
-    #[arg(long)]
-    pub work_budget: Option<u64>,
+    #[arg(long, default_value_t = 1_000_000)]
+    pub work_budget: u64,
+    #[arg(long, default_value_t = 256_000_000)]
+    pub alignment_cell_budget: u64,
     #[arg(long, value_delimiter = ',')]
     pub format_output: Vec<SearchField>,
     #[arg(long)]

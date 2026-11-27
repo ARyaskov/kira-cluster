@@ -128,7 +128,10 @@ For indexed searches with offsets or indels, pass
 `search-index --alignment-mode sensitive` to align seed-selected candidates
 without the positional identity filter. Use `--cov-mode 1` for target coverage
 or `--cov-mode 2` for query coverage. Indexed pair alignment is capped at 16
-million cells.
+million cells. `--work-budget` caps postings per query across all segments
+(default 1,000,000), and `--alignment-cell-budget` caps total candidate DP cells
+per query (default 256,000,000). Posting lists that exceed the remaining budget
+are skipped before decoding. The search summary reports budget-limited queries.
 
 ## Interoperability
 

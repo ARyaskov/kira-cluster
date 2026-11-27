@@ -533,6 +533,7 @@ pub fn run() -> Result<()> {
                 prune_df_quantile: args.prune_df_quantile,
                 max_seeds_per_query: args.max_seeds_per_query,
                 work_budget: args.work_budget,
+                alignment_cell_budget: args.alignment_cell_budget,
                 scoring,
                 backend,
                 seed: args.seed.unwrap_or(params.seed),
@@ -543,10 +544,13 @@ pub fn run() -> Result<()> {
             };
             let stats = search_index(&handle, &args.query_fasta, &args.out_tsv, &opts, &output)?;
             eprintln!(
-                "INFO SEARCH_DONE queries={} hits={} zero_hit_queries={}",
+                "INFO SEARCH_DONE queries={} hits={} zero_hit_queries={} postings_read={} alignment_cells={} budget_limited_queries={}",
                 stats.queries,
                 stats.total_hits,
-                stats.zero_hit_queries()
+                stats.zero_hit_queries(),
+                stats.postings_read,
+                stats.alignment_cells,
+                stats.budget_limited_queries
             );
             Ok(())
         }

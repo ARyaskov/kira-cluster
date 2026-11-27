@@ -35,7 +35,8 @@ pub fn cluster(db: &SeqDb, cfg: &ClusterConfig, k: usize) -> Result<ClusterResul
         cfg.profiler.as_deref(),
     );
     let grouping_guard = cfg.profiler.as_ref().map(|p| p.stage("candidate_grouping"));
-    let rep_candidates = build_group_candidates(db, &table);
+    let rep_candidates = CandidateGroups::build(db, &table);
+    drop(table);
     drop(grouping_guard);
     let thresholds = thresholds_for(
         cfg.cascade_level,
@@ -62,14 +63,7 @@ pub fn cluster(db: &SeqDb, cfg: &ClusterConfig, k: usize) -> Result<ClusterResul
         representatives.push(rep_id);
         assignments[rep_id as usize] = Some(cid);
 
-        let posting_len = rep_candidates[rep_id as usize].len() as u64;
-        let mut pending: Vec<u32> = rep_candidates[rep_id as usize]
-            .iter()
-            .copied()
-            .filter(|sid| assignments[*sid as usize].is_none())
-            .collect();
-        pending.sort_unstable();
-        pending.dedup();
+        let (posting_len, pending) = rep_candidates.unassigned(rep_id, &assignments);
 
         let (passes, eval_stats) =
             evaluate_candidates(db, cfg, thresholds, rep_id, &pending, pool_ref);
@@ -120,48 +114,63 @@ const CLIQUE_CAP: usize = 64;
 /// (repeats / low complexity) and skipped, mirroring df-based masking.
 const MAX_GROUP: usize = 1024;
 
-fn build_group_candidates(db: &SeqDb, table: &KmerTable) -> Vec<Vec<u32>> {
-    let mut out: Vec<Vec<u32>> = vec![Vec::new(); db.n_seqs()];
+struct CandidateGroup {
+    members: Vec<u32>,
+    leader: Option<u32>,
+}
 
-    for group in table.groups() {
-        if group.len() < 2 {
-            continue;
-        }
+struct CandidateGroups {
+    groups: Vec<CandidateGroup>,
+    by_sequence: Vec<Vec<usize>>,
+}
 
-        let mut ids: Vec<u32> = group.iter().map(|e| e.seq_id).collect();
-        ids.sort_unstable();
-        ids.dedup();
-        let n = ids.len();
-        if n < 2 || n > MAX_GROUP {
-            continue;
-        }
-
-        if n <= CLIQUE_CAP {
-            // Full clique: every member is a candidate of every other member.
-            // Edges are symmetric, so they survive even if any single member is
-            // absorbed into another cluster first.
-            for i in 0..n {
-                for j in 0..n {
-                    if i != j {
-                        out[ids[i] as usize].push(ids[j]);
-                    }
-                }
+impl CandidateGroups {
+    fn build(db: &SeqDb, table: &KmerTable) -> Self {
+        let mut groups = Vec::new();
+        let mut by_sequence = vec![Vec::new(); db.n_seqs()];
+        for entries in table.groups() {
+            let mut members: Vec<_> = entries.iter().map(|entry| entry.seq_id).collect();
+            members.dedup(); // KmerTable sorts each group by sequence ID.
+            if !(2..=MAX_GROUP).contains(&members.len()) {
+                continue;
             }
-        } else {
-            // Symmetric star centered on the longest member.
-            ids.sort_by(|a, b| db.seq_len(*b).cmp(&db.seq_len(*a)).then(a.cmp(b)));
-            let leader = ids[0];
-            for &id in &ids[1..] {
-                out[leader as usize].push(id);
-                out[id as usize].push(leader);
+
+            let leader = (members.len() > CLIQUE_CAP).then(|| {
+                *members
+                    .iter()
+                    .min_by_key(|&&id| (std::cmp::Reverse(db.seq_len(id)), id))
+                    .unwrap()
+            });
+            for &id in &members {
+                by_sequence[id as usize].push(groups.len());
             }
+            groups.push(CandidateGroup { members, leader });
+        }
+        Self {
+            groups,
+            by_sequence,
         }
     }
 
-    for v in &mut out {
-        v.sort_unstable();
-        v.dedup();
+    fn unassigned(&self, representative: u32, assignments: &[Option<u32>]) -> (u64, Vec<u32>) {
+        let mut candidates = Vec::new();
+        for &group_id in &self.by_sequence[representative as usize] {
+            let group = &self.groups[group_id];
+            match group.leader {
+                Some(leader) if leader != representative => candidates.push(leader),
+                _ => candidates.extend(
+                    group
+                        .members
+                        .iter()
+                        .copied()
+                        .filter(|&id| id != representative),
+                ),
+            }
+        }
+        candidates.sort_unstable();
+        candidates.dedup();
+        let posting_length = candidates.len() as u64;
+        candidates.retain(|&id| assignments[id as usize].is_none());
+        (posting_length, candidates)
     }
-
-    out
 }
