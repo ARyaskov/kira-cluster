@@ -172,6 +172,17 @@ to custom output fields to show the orientation. Query coordinates refer to the
 original input in ascending order. Both checks the forward orientation first,
 shares the work budgets across orientations, and keeps one hit per target.
 
+## Database snapshots and verification
+
+`createdb` publishes a complete database generation by replacing its
+`CURRENT` pointer. Indexes retain the generation they were built against.
+Keep referenced generations with the database directory. Older flat databases
+and their indexes remain readable.
+
+Searches on new immutable generations check their stored fingerprint on open.
+Run `index-info <indexdir> --verify` to rescan and check all referenced
+sequence contents. Indexes over flat databases retain the full check on open.
+
 ## Index upgrades
 
 Indexes created before the position-independent seed hash require a rebuild

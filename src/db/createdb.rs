@@ -2,7 +2,7 @@ use std::fs::{self, File};
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
 
-use crate::db::layout::DbMeta;
+use crate::db::layout::{DbMeta, Fingerprint};
 use crate::error::{AppError, ErrorKind, Result};
 use crate::io::atomic::write_atomic;
 use crate::io::mmap::map_readonly;
@@ -70,6 +70,15 @@ fn u32_vec_to_le_bytes(v: &[u32]) -> Vec<u8> {
 }
 
 pub fn run_createdb(cfg: &CreateDbConfig) -> Result<DbMeta> {
+    publish_generation(cfg).map(|(meta, _)| meta)
+}
+
+pub(crate) fn create_snapshot(cfg: &CreateDbConfig) -> Result<super::SeqDb> {
+    let (_, generation) = publish_generation(cfg)?;
+    super::SeqDb::load_generation(&cfg.dbdir, Some(&generation))
+}
+
+fn publish_generation(cfg: &CreateDbConfig) -> Result<(DbMeta, String)> {
     super::generation::publish(&cfg.dbdir, |staging| write_generation(cfg, staging))
 }
 
@@ -86,6 +95,7 @@ fn write_generation(cfg: &CreateDbConfig, dbdir: &Path) -> Result<DbMeta> {
     let mut seq_lens: Vec<u32> = Vec::new();
     let mut checksums: Vec<u64> = Vec::new();
     let mut all_nucleotide = true;
+    let mut fingerprint = Fingerprint::new();
 
     let on_record = |name: String, seq: Vec<u8>| -> Result<()> {
         let len_u32 = u32::try_from(seq.len())
@@ -108,6 +118,7 @@ fn write_generation(cfg: &CreateDbConfig, dbdir: &Path) -> Result<DbMeta> {
         }
 
         let checksum = simd::hash_bytes32(&seq);
+        fingerprint.record(name.as_bytes(), &seq);
 
         name_offsets.push(names_pos);
         seq_offsets.push(seqs_pos);
@@ -173,6 +184,7 @@ fn write_generation(cfg: &CreateDbConfig, dbdir: &Path) -> Result<DbMeta> {
         DbType::Nucleotide => "nucleotide".to_string(),
     };
 
+    fingerprint.update(resolved_dbtype.as_bytes());
     let meta = DbMeta {
         version: 1,
         dbtype: resolved_dbtype,
@@ -181,6 +193,7 @@ fn write_generation(cfg: &CreateDbConfig, dbdir: &Path) -> Result<DbMeta> {
         max_seq_len: observed_max_len,
         encoding: "ascii_upper".to_string(),
         endian: "little".to_string(),
+        content_fingerprint: Some(fingerprint.finish()),
     };
 
     let meta_bytes = serde_json::to_vec_pretty(&meta)

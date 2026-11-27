@@ -12,13 +12,14 @@ use crate::cli::mmseqs_compat::{
     StrandArg,
 };
 use crate::cluster::output::ClusterFormat;
-use crate::cluster::{ClusterConfig, run_clustering};
-use crate::db::createdb::{CreateDbConfig, load_meta, run_createdb};
+use crate::cluster::{ClusterConfig, cluster_snapshot};
+use crate::db::SeqDb;
+use crate::db::createdb::{CreateDbConfig, create_snapshot, run_createdb};
 use crate::error::{AppError, ErrorKind, Result};
 use crate::gpu::{GpuBackend, is_backend_available};
 use crate::index::IndexHandle;
 use crate::index::build::{BuildIndexConfig, SegmentBuildOptions, build_fresh_index};
-use crate::index::index_info::print_index_info;
+use crate::index::index_info::print_index_info_with_verification;
 use crate::index::output::SearchOutput;
 use crate::index::search::{SearchAlignment, SearchOpts, SearchStrand, search_index};
 use crate::index::tier::HotMode;
@@ -405,20 +406,28 @@ pub fn run() -> Result<()> {
             std::fs::create_dir_all(&effective_tmp)
                 .map_err(|e| AppError::io(format!("create dir {}", effective_tmp.display()), e))?;
 
-            let query_db = if is_db_dir(&args.input) {
-                args.input.clone()
+            let profiler = if args.opts.profile || args.opts.profile_json.is_some() {
+                Some(Arc::new(Profiler::new(true)))
+            } else {
+                None
+            };
+
+            let parse_guard = profiler.as_ref().map(|p| p.stage("parse_ingest"));
+            let (query_db, db) = if is_db_dir(&args.input) {
+                let db = SeqDb::load(&args.input)?;
+                (args.input.clone(), db)
             } else {
                 let dbdir = query_db_dir(&effective_tmp);
-                let _meta = run_createdb(&CreateDbConfig {
+                let db = create_snapshot(&CreateDbConfig {
                     input: args.input.clone(),
                     dbdir: dbdir.clone(),
                     dbtype: dbtype_from_arg(args.opts.dbtype),
                     max_seq_len: args.opts.max_seq_len,
                 })?;
-                dbdir
+                (dbdir, db)
             };
-
-            let meta = load_meta(&query_db)?;
+            drop(parse_guard);
+            let meta = db.metadata();
             log::debug(
                 log_cfg,
                 "INPUT_DB",
@@ -437,12 +446,6 @@ pub fn run() -> Result<()> {
                     args.opts.strict,
                 )?;
             }
-            let profiler = if args.opts.profile || args.opts.profile_json.is_some() {
-                Some(Arc::new(Profiler::new(true)))
-            } else {
-                None
-            };
-
             if args.opts.print_plan {
                 println!("plan.command=easy-cluster");
                 println!("plan.backend={}", backend.as_str());
@@ -456,8 +459,8 @@ pub fn run() -> Result<()> {
             }
             print_mmseqs_comparison_header(&args.opts);
 
-            let summary = run_clustering(
-                &query_db,
+            let summary = cluster_snapshot(
+                &db,
                 &args.result_dir,
                 &ClusterConfig {
                     min_identity: args.opts.min_seq_id.unwrap_or(0.9),
@@ -595,7 +598,7 @@ pub fn run() -> Result<()> {
             seed_policy_mode: resolve_seed_policy_mode(args.seed_policy),
         }),
         Commands::IndexInfo(args) => {
-            print_index_info(&args.indexdir)?;
+            print_index_info_with_verification(&args.indexdir, args.verify)?;
             Ok(())
         }
         Commands::Serve(args) => {

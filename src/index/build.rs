@@ -187,7 +187,7 @@ fn build_segment(
         seed_hash_version: SEED_HASH_VERSION,
         reduced_alphabet: cfg.reduced_alphabet,
         segment_id,
-        db_fingerprint: db.fingerprint(),
+        db_fingerprint: db.stored_fingerprint().unwrap_or_else(|| db.fingerprint()),
         db_generation: db.generation().map(str::to_owned),
         db_path: db_path
             .to_str()

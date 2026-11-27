@@ -5,6 +5,10 @@ use crate::index::manifest::load_manifest;
 use crate::index::segment::{SegmentHandle, segment_dir};
 
 pub fn print_index_info(indexdir: &Path) -> Result<()> {
+    print_index_info_with_verification(indexdir, false)
+}
+
+pub fn print_index_info_with_verification(indexdir: &Path, verify: bool) -> Result<()> {
     let manifest = load_manifest(indexdir)?;
     println!("index.version={}", manifest.version);
     println!("index.segments={}", manifest.segments.len());
@@ -12,7 +16,7 @@ pub fn print_index_info(indexdir: &Path) -> Result<()> {
     let mut total = 0u64;
     for seg in manifest.segments {
         let dir = segment_dir(indexdir, seg.segment_id);
-        let handle = SegmentHandle::open(indexdir, seg.segment_id)?;
+        let handle = SegmentHandle::open_with_verification(indexdir, seg.segment_id, verify)?;
         let mut seg_size = 0u64;
         for name in [
             "keys.u64",
@@ -40,5 +44,8 @@ pub fn print_index_info(indexdir: &Path) -> Result<()> {
     }
 
     println!("index.bytes_total={}", total);
+    if verify {
+        println!("index.database_integrity=ok");
+    }
     Ok(())
 }

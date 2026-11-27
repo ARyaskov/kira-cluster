@@ -54,6 +54,15 @@ pub fn run_clustering(
     let parse_guard = cfg.profiler.as_ref().map(|p| p.stage("parse_ingest"));
     let db = SeqDb::load(dbdir)?;
     drop(parse_guard);
+    cluster_snapshot(&db, result_dir, cfg, format)
+}
+
+pub(crate) fn cluster_snapshot(
+    db: &SeqDb,
+    result_dir: &Path,
+    cfg: &ClusterConfig,
+    format: output::ClusterFormat,
+) -> Result<ClusterSummary> {
     if let Some(p) = &cfg.profiler {
         p.set_n_sequences(db.n_seqs() as u64);
     }
@@ -68,9 +77,9 @@ pub fn run_clustering(
         ));
     }
 
-    let result = greedy::cluster(&db, cfg, k)?;
+    let result = greedy::cluster(db, cfg, k)?;
     let write_guard = cfg.profiler.as_ref().map(|p| p.stage("final_write"));
-    output::write_outputs(result_dir, &db, &result, cfg, format)?;
+    output::write_outputs(result_dir, db, &result, cfg, format)?;
     drop(write_guard);
 
     let profile = cfg.profiler.as_ref().map(|p| p.snapshot());

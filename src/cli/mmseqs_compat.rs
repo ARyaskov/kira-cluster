@@ -285,6 +285,9 @@ pub struct TuneIndexArgs {
 #[derive(Debug, Args)]
 pub struct IndexInfoArgs {
     pub indexdir: PathBuf,
+    /// Reread sequence contents and verify their fingerprints.
+    #[arg(long)]
+    pub verify: bool,
 }
 
 #[derive(Debug, Args)]

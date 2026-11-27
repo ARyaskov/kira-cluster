@@ -2,14 +2,15 @@ use std::path::Path;
 
 use memmap2::Mmap;
 
-use crate::db::layout::DbMeta;
+use crate::db::layout::{DbMeta, Fingerprint};
 use crate::error::{AppError, ErrorKind, Result};
 use crate::io::mmap::map_readonly;
 
 pub struct SeqDb {
     pub(crate) meta: DbMeta,
     generation: Option<String>,
-    names: Vec<String>,
+    names_map: Mmap,
+    name_offsets: Vec<u64>,
     seq_offsets: Vec<u64>,
     seq_lens: Vec<u32>,
     seqs_map: Mmap,
@@ -50,7 +51,7 @@ impl SeqDb {
 
         let names_map = map_readonly(&dbdir.join("names.bin"))?;
         let seqs_map = map_readonly(&dbdir.join("seqs.bin"))?;
-        let names = decode_names(&names_map, &name_offsets)?;
+        validate_names(&names_map, &name_offsets)?;
         if n > u32::MAX as usize
             || seq_offsets.iter().zip(&seq_lens).any(|(&start, &len)| {
                 start
@@ -67,7 +68,8 @@ impl SeqDb {
         Ok(Self {
             meta,
             generation: generation.map(str::to_owned),
-            names,
+            names_map,
+            name_offsets,
             seq_offsets,
             seq_lens,
             seqs_map,
@@ -83,9 +85,7 @@ impl SeqDb {
     }
 
     pub fn get(&self, seq_id: u32) -> Option<(&str, &[u8])> {
-        self.names
-            .get(seq_id as usize)
-            .map(|name| (name.as_str(), self.seq(seq_id)))
+        ((seq_id as usize) < self.n_seqs()).then(|| (self.name(seq_id), self.seq(seq_id)))
     }
 
     pub fn n_seqs(&self) -> usize {
@@ -104,26 +104,28 @@ impl SeqDb {
     }
 
     pub(crate) fn name(&self, seq_id: u32) -> &str {
-        &self.names[seq_id as usize]
+        let bytes = name_bytes(&self.names_map, &self.name_offsets, seq_id as usize)
+            .expect("validated name offsets");
+        std::str::from_utf8(bytes).expect("validated name UTF-8")
+    }
+
+    pub(crate) fn stored_fingerprint(&self) -> Option<u64> {
+        self.generation.as_ref().and(self.meta.content_fingerprint)
     }
 
     pub(crate) fn fingerprint(&self) -> u64 {
-        let mut hash = crate::simd::hash_bytes32(self.meta.dbtype.as_bytes());
-        for id in 0..self.n_seqs() as u32 {
-            let name = self.name(id).as_bytes();
-            let seq = self.seq(id);
-            for bytes in [
-                &(name.len() as u64).to_le_bytes()[..],
-                name,
-                &self.seq_len(id).to_le_bytes()[..],
-                seq,
-            ] {
-                for &byte in bytes {
-                    hash = (hash ^ u64::from(byte)).wrapping_mul(0x100000001b3);
-                }
-            }
+        let mut fingerprint = Fingerprint::new();
+        let recorded = self.meta.content_fingerprint.is_some();
+        if !recorded {
+            fingerprint.update(self.meta.dbtype.as_bytes());
         }
-        hash
+        for id in 0..self.n_seqs() as u32 {
+            fingerprint.record(self.name(id).as_bytes(), self.seq(id));
+        }
+        if recorded {
+            fingerprint.update(self.meta.dbtype.as_bytes());
+        }
+        fingerprint.finish()
     }
 
     pub fn dbtype(&self) -> crate::seq::DbType {
@@ -159,29 +161,23 @@ fn read_u32_table(path: &Path) -> Result<Vec<u32>> {
     Ok(words.iter().copied().map(u32::from_le_bytes).collect())
 }
 
-fn decode_names(names_map: &[u8], offsets: &[u64]) -> Result<Vec<String>> {
-    let mut out = Vec::with_capacity(offsets.len());
-    for (i, &off) in offsets.iter().enumerate() {
-        let start = off as usize;
-        let end = if i + 1 < offsets.len() {
-            offsets[i + 1] as usize
-        } else {
-            names_map.len()
-        };
-        if start > end || end > names_map.len() {
-            return Err(AppError::new(
-                ErrorKind::Parse,
-                "invalid name offsets in db",
-            ));
-        }
-        let mut bytes = &names_map[start..end];
-        if bytes.ends_with(b"\n") {
-            bytes = &bytes[..bytes.len() - 1];
-        }
-        let s = std::str::from_utf8(bytes).map_err(|e| {
+fn name_bytes<'a>(names: &'a [u8], offsets: &[u64], id: usize) -> Option<&'a [u8]> {
+    let start = usize::try_from(*offsets.get(id)?).ok()?;
+    let end = match offsets.get(id + 1) {
+        Some(&offset) => usize::try_from(offset).ok()?,
+        None => names.len(),
+    };
+    let bytes = names.get(start..end)?;
+    Some(bytes.strip_suffix(b"\n").unwrap_or(bytes))
+}
+
+fn validate_names(names: &[u8], offsets: &[u64]) -> Result<()> {
+    for id in 0..offsets.len() {
+        let bytes = name_bytes(names, offsets, id)
+            .ok_or_else(|| AppError::new(ErrorKind::Parse, "invalid name offsets in db"))?;
+        std::str::from_utf8(bytes).map_err(|e| {
             AppError::new(ErrorKind::Parse, format!("invalid UTF-8 in names.bin: {e}"))
         })?;
-        out.push(s.to_string());
     }
-    Ok(out)
+    Ok(())
 }

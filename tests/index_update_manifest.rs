@@ -154,19 +154,28 @@ fn update_index_appends_manifest_segment() {
         .collect();
     assert_eq!(ids, [0, 1, 3, 4]);
 
+    let verify = || {
+        Command::new(bin())
+            .arg("index-info")
+            .arg(&idx)
+            .arg("--verify")
+            .output()
+            .unwrap()
+    };
+    assert!(String::from_utf8_lossy(&verify().stdout).contains("index.database_integrity=ok"));
     let db_payload = db1
         .join(meta0["db_generation"].as_str().unwrap())
         .join("seqs.bin");
     let mut changed = std::fs::read(&db_payload).unwrap();
     changed[0] = b'T';
     std::fs::write(&db_payload, changed).unwrap();
-    let rejected = Command::new(bin())
-        .arg("search-index")
+    let info = Command::new(bin())
+        .arg("index-info")
         .arg(&idx)
-        .arg(&query)
-        .arg(&out_tsv)
         .output()
         .unwrap();
+    assert!(info.status.success());
+    let rejected = verify();
     assert!(!rejected.status.success());
     assert!(String::from_utf8_lossy(&rejected.stderr).contains("database contents changed"));
     let mut old_manifest = merged;

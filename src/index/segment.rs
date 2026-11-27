@@ -121,6 +121,14 @@ pub struct SegmentHandle {
 
 impl SegmentHandle {
     pub fn open(indexdir: &Path, segment_id: u32) -> Result<Self> {
+        Self::open_with_verification(indexdir, segment_id, false)
+    }
+
+    pub(crate) fn open_with_verification(
+        indexdir: &Path,
+        segment_id: u32,
+        verify: bool,
+    ) -> Result<Self> {
         let dir = segment_dir(indexdir, segment_id);
         let meta = load_segment_meta(indexdir, segment_id)?;
 
@@ -132,7 +140,11 @@ impl SegmentHandle {
             PgmIndexV2::build(as_u64_slice(&keys_map), 1024.max(keys_len / 64))?
         };
         let db = SeqDb::load_generation(Path::new(&meta.db_path), meta.db_generation.as_deref())?;
-        if meta.n_seqs != db.n_seqs() as u64 || meta.db_fingerprint != db.fingerprint() {
+        let fingerprint = db
+            .stored_fingerprint()
+            .filter(|_| !verify)
+            .unwrap_or_else(|| db.fingerprint());
+        if meta.n_seqs != db.n_seqs() as u64 || meta.db_fingerprint != fingerprint {
             return Err(AppError::new(
                 ErrorKind::Validation,
                 format!("database contents changed for segment {segment_id}; rebuild the index"),

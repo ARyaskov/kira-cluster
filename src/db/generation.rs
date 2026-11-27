@@ -38,7 +38,10 @@ pub(crate) fn path(root: &Path, generation: Option<&str>) -> Result<PathBuf> {
     }
 }
 
-pub(crate) fn publish<T>(root: &Path, prepare: impl FnOnce(&Path) -> Result<T>) -> Result<T> {
+pub(crate) fn publish<T>(
+    root: &Path,
+    prepare: impl FnOnce(&Path) -> Result<T>,
+) -> Result<(T, String)> {
     let _lock = lock_writer(root)?;
     let mut id = current(root)?
         .map(|name| {
@@ -57,7 +60,7 @@ pub(crate) fn publish<T>(root: &Path, prepare: impl FnOnce(&Path) -> Result<T>) 
             let outcome = prepare(&staging).and_then(|result| {
                 fs::rename(&staging, &target)?;
                 write_atomic(&root.join(CURRENT), name.as_bytes())?;
-                Ok(result)
+                Ok((result, name))
             });
             if outcome.is_err() && staging.exists() {
                 let _ = fs::remove_dir_all(&staging);
