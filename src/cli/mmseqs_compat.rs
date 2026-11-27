@@ -2,11 +2,19 @@ use std::path::PathBuf;
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
 
+use crate::index::output::SearchField;
+
 #[derive(Debug, Clone, Copy, ValueEnum)]
 pub enum DbTypeArg {
     Auto,
     Protein,
     Nucleotide,
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+pub enum ClusterFormatArg {
+    Native,
+    Mmseqs,
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
@@ -155,6 +163,8 @@ pub struct EasyClusterArgs {
     pub input: PathBuf,
     pub result_dir: PathBuf,
     pub tmp_dir: PathBuf,
+    #[arg(long, value_enum, default_value = "native")]
+    pub cluster_format: ClusterFormatArg,
     #[command(flatten)]
     pub opts: CommonOpts,
 }
@@ -210,6 +220,10 @@ pub struct SearchIndexArgs {
     pub max_seeds_per_query: u32,
     #[arg(long)]
     pub work_budget: Option<u64>,
+    #[arg(long, value_delimiter = ',')]
+    pub format_output: Vec<SearchField>,
+    #[arg(long)]
+    pub format_header: bool,
     #[arg(long, value_enum)]
     pub seed_policy: Option<SeedPolicyArg>,
     #[arg(long)]

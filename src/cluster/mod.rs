@@ -163,6 +163,7 @@ pub fn run_clustering(
     dbdir: &Path,
     result_dir: &Path,
     cfg: &ClusterConfig,
+    format: output::ClusterFormat,
 ) -> Result<ClusterSummary> {
     let parse_guard = cfg.profiler.as_ref().map(|p| p.stage("parse_ingest"));
     let db = SeqDb::load(dbdir)?;
@@ -180,7 +181,7 @@ pub fn run_clustering(
 
     let result = greedy::cluster(&db, cfg, k)?;
     let write_guard = cfg.profiler.as_ref().map(|p| p.stage("final_write"));
-    output::write_outputs(result_dir, &db, &result)?;
+    output::write_outputs(result_dir, &db, &result, format)?;
     drop(write_guard);
 
     let profile = cfg.profiler.as_ref().map(|p| p.snapshot());

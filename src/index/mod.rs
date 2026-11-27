@@ -11,6 +11,7 @@ pub mod df;
 pub mod index_info;
 pub mod learned;
 pub mod manifest;
+pub mod output;
 pub mod scoring;
 pub mod search;
 pub mod segment;

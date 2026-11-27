@@ -130,6 +130,20 @@ without the positional identity filter. Use `--cov-mode 1` for target coverage
 or `--cov-mode 2` for query coverage. Indexed pair alignment is capped at 16
 million cells.
 
+## Interoperability
+
+Use `easy-cluster --cluster-format mmseqs` for a headerless two-column
+representative/member TSV. The first whitespace-delimited token of each input
+header must be unique. `sequence_ids.tsv` maps those identifiers and internal
+numeric IDs to the original headers. Native clustering output remains the default.
+
+For search, select fields with `--format-output query,target,pident,qstart,qend,tstart,tend,qcov,tcov,raw,rank_score`.
+`--format-header` writes the column names. Coordinates are one-based inclusive.
+`raw` is the alignment score and `rank_score` includes seed evidence. Supported
+fields also include `fident`, `nident` and `alnlen`. E-values and bit scores are
+not computed. In native TSV, complete headers escape backslashes, tabs, and line
+breaks.
+
 ## Index upgrades
 
 Indexes created before the position-independent seed hash require a rebuild

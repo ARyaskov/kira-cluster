@@ -1,11 +1,12 @@
-use std::io::Write;
 use std::path::Path;
 
+use crate::alignment::AlignmentResult;
 use crate::alignment::scoring::ScoringParams;
 use crate::cluster::kmer::{KmerSeed, SeedAlphabet, extract_seeds};
 use crate::error::{AppError, ErrorKind, Result};
 use crate::index::IndexHandle;
 use crate::index::df::idf;
+use crate::index::output::SearchOutput;
 use crate::index::scoring::score_candidate;
 use crate::index::segment::SegmentHandle;
 use crate::io::atomic::write_atomic_with;
@@ -44,8 +45,11 @@ pub struct Hit {
     pub target_name: String,
     pub local_id: u32,
     pub score: i32,
+    pub alignment: AlignmentResult,
     pub identity: f32,
     pub coverage: f32,
+    pub query_coverage: f32,
+    pub target_coverage: f32,
     pub seeds_hit: u32,
     pub segment_id: u32,
     pub explain: String,
@@ -105,12 +109,13 @@ pub fn search_index(
     query_fasta: &Path,
     out_tsv: &Path,
     opts: &SearchOpts,
+    output: &SearchOutput,
 ) -> Result<SearchStats> {
     validate_search_opts(handle, opts)?;
 
     let mut stats = SearchStats::default();
     write_atomic_with(out_tsv, |w| {
-        let mut line = String::new();
+        output.write_header(w)?;
         fasta::parse_fasta(query_fasta, |query_name, query_seq| {
             let mut hits = Vec::new();
             search_query_sequence(&handle.segments, &query_seq, opts, &mut hits);
@@ -123,24 +128,7 @@ pub fn search_index(
 
             for mut h in hits {
                 h.query_id = query_name.clone();
-                line.clear();
-                use std::fmt::Write as _;
-                let _ = writeln!(
-                    line,
-                    "{}\t{}\t{}\t{:.6}\t{:.6}\t{}\t{}\t{}\t{}\t{}",
-                    h.query_id,
-                    h.target_id,
-                    h.score,
-                    h.identity,
-                    h.coverage,
-                    h.seeds_hit,
-                    h.segment_id,
-                    h.explain,
-                    h.target_name,
-                    h.local_id
-                );
-                w.write_all(line.as_bytes())
-                    .map_err(|e| AppError::io("write hits tsv", e))?;
+                output.write_hit(w, &h)?;
             }
             Ok(())
         })
@@ -250,8 +238,11 @@ pub fn search_query_sequence(
                     target_name: target.name.to_string(),
                     local_id: target.local_id,
                     score: final_score,
+                    alignment: sc.alignment,
                     identity: sc.identity,
                     coverage: sc.query_coverage.min(sc.target_coverage),
+                    query_coverage: sc.query_coverage,
+                    target_coverage: sc.target_coverage,
                     seeds_hit,
                     segment_id: seg.meta.segment_id,
                     explain,

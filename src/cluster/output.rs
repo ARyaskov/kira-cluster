@@ -1,33 +1,71 @@
+use std::collections::BTreeSet;
 use std::io::Write;
 use std::path::Path;
 
 use crate::cluster::SeqDb;
 use crate::cluster::greedy::ClusterResult;
-use crate::error::{AppError, Result};
+use crate::error::{AppError, ErrorKind, Result};
 use crate::io::atomic::write_atomic_with;
+use crate::io::tsv::{EscapedField, sequence_id};
 
 /// Number of residues per line in the representative FASTA output.
 const FASTA_WRAP: usize = 60;
 
-pub fn write_outputs(result_dir: &Path, db: &SeqDb, result: &ClusterResult) -> Result<()> {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ClusterFormat {
+    Native,
+    Mmseqs,
+}
+
+pub fn write_outputs(
+    result_dir: &Path,
+    db: &SeqDb,
+    result: &ClusterResult,
+    format: ClusterFormat,
+) -> Result<()> {
+    if format == ClusterFormat::Mmseqs {
+        let mut ids = BTreeSet::new();
+        for seq_id in 0..db.n_seqs() as u32 {
+            let id = sequence_id(db.name(seq_id));
+            if id.is_empty() || !ids.insert(id) {
+                return Err(AppError::new(
+                    ErrorKind::Validation,
+                    format!("MMseqs TSV requires unique nonempty identifiers; invalid ID {id:?}"),
+                ));
+            }
+        }
+        write_atomic_with(&result_dir.join("sequence_ids.tsv"), |w| {
+            writeln!(w, "seq_id\tid\theader")?;
+            for seq_id in 0..db.n_seqs() as u32 {
+                let header = db.name(seq_id);
+                writeln!(
+                    w,
+                    "{seq_id}\t{}\t{}",
+                    sequence_id(header),
+                    EscapedField(header)
+                )?;
+            }
+            Ok(())
+        })?;
+    }
     let mut by_cluster: Vec<Vec<u32>> = vec![Vec::new(); result.representatives.len()];
     for (seq_id, &cid) in result.assignments.iter().enumerate() {
         by_cluster[cid as usize].push(seq_id as u32);
     }
-    for members in &mut by_cluster {
-        members.sort_unstable();
-    }
-
     write_atomic_with(&result_dir.join("clusters.tsv"), |w| {
-        let mut line = String::new();
         for (cid, members) in by_cluster.iter().enumerate() {
             let rep = result.representatives[cid];
             for &member in members {
-                line.clear();
-                use std::fmt::Write as _;
-                let _ = writeln!(line, "{cid}\t{rep}\t{member}");
-                w.write_all(line.as_bytes())
-                    .map_err(|e| AppError::io("write clusters.tsv", e))?;
+                match format {
+                    ClusterFormat::Native => writeln!(w, "{cid}\t{rep}\t{member}"),
+                    ClusterFormat::Mmseqs => writeln!(
+                        w,
+                        "{}\t{}",
+                        sequence_id(db.name(rep)),
+                        sequence_id(db.name(member)),
+                    ),
+                }
+                .map_err(|e| AppError::io("write clusters.tsv", e))?;
             }
         }
         Ok(())

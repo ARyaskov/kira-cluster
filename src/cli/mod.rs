@@ -7,9 +7,10 @@ use clap::Parser;
 use crate::alignment::scoring::ScoringParams;
 use crate::cascade::CascadeLevel;
 use crate::cli::mmseqs_compat::{
-    AlignmentModeArg, CascadeLevelArg, Cli, Commands, CommonOpts, CompareMmseqsModeArg, DbTypeArg,
-    GpuBackendArg, HotModeArg, SeedPolicyArg,
+    AlignmentModeArg, CascadeLevelArg, Cli, ClusterFormatArg, Commands, CommonOpts,
+    CompareMmseqsModeArg, DbTypeArg, GpuBackendArg, HotModeArg, SeedPolicyArg,
 };
+use crate::cluster::output::ClusterFormat;
 use crate::cluster::{ClusterConfig, run_clustering};
 use crate::db::createdb::{CreateDbConfig, load_meta, run_createdb};
 use crate::error::{AppError, ErrorKind, Result};
@@ -17,6 +18,7 @@ use crate::gpu::{GpuBackend, is_backend_available};
 use crate::index::IndexHandle;
 use crate::index::build::{BuildIndexConfig, build_fresh_index};
 use crate::index::index_info::print_index_info;
+use crate::index::output::SearchOutput;
 use crate::index::search::{SearchAlignment, SearchOpts, search_index};
 use crate::index::tier::HotMode;
 use crate::index::tune::seed_policy::{SeedPolicyMode, require_fixed_policy};
@@ -466,6 +468,10 @@ pub fn run() -> Result<()> {
                     reduce_alphabet: meta.dbtype == "protein",
                     profiler: profiler.clone(),
                 },
+                match args.cluster_format {
+                    ClusterFormatArg::Native => ClusterFormat::Native,
+                    ClusterFormatArg::Mmseqs => ClusterFormat::Mmseqs,
+                },
             )?;
 
             if !args.opts.quiet {
@@ -531,7 +537,11 @@ pub fn run() -> Result<()> {
                 backend,
                 seed: args.seed.unwrap_or(params.seed),
             };
-            let stats = search_index(&handle, &args.query_fasta, &args.out_tsv, &opts)?;
+            let output = SearchOutput {
+                fields: args.format_output,
+                header: args.format_header,
+            };
+            let stats = search_index(&handle, &args.query_fasta, &args.out_tsv, &opts, &output)?;
             eprintln!(
                 "INFO SEARCH_DONE queries={} hits={} zero_hit_queries={}",
                 stats.queries,
