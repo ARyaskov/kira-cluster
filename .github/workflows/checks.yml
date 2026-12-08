@@ -4,6 +4,9 @@ on:
   push:
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
   cpu:
     strategy:
@@ -11,7 +14,9 @@ jobs:
         runner: [ubuntu-24.04, ubuntu-24.04-arm]
     runs-on: ${{ matrix.runner }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - run: rustup show
       - run: c++ -std=c++17 -Wall -Wextra -Werror tests/cuda_buffer_failures.cpp -o /tmp/kira-cuda-buffer-test && /tmp/kira-cuda-buffer-test
       - run: cargo fmt --all -- --check
@@ -19,20 +24,16 @@ jobs:
       - run: cargo test --locked --features roaring,verify-simd
 
   interoperability:
-    runs-on: ubuntu-24.04
-    container: ubuntu:26.04
-    defaults:
-      run:
-        shell: bash
+    runs-on: ubuntu-26.04
     steps:
       - run: |
-          apt-get update
-          apt-get install -y --no-install-recommends ca-certificates curl git build-essential time \
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends time \
             mmseqs2=18-8cc5c+ds-1 cd-hit=4.8.1-4build1 vsearch=2.30.4-1
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@v7
         with:
-          toolchain: 1.100.0
+          persist-credentials: false
+      - run: rustup show
       - run: cargo build --locked --release
       - run: cargo bench --locked --bench tool_compare
         env:

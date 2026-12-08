@@ -1,0 +1,24 @@
+name: Rust security
+
+on:
+  push:
+  pull_request:
+  schedule:
+    - cron: "19 5 * * 1"
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Install RustSec cargo-audit
+        working-directory: ${{ runner.temp }}
+        run: cargo install cargo-audit --version 0.23.0 --locked
+      - name: Audit the dependency lockfile
+        working-directory: ${{ runner.temp }}
+        run: cargo audit --file "$GITHUB_WORKSPACE/Cargo.lock" --deny warnings
