@@ -71,6 +71,47 @@ cargo build --release
 cargo bench --bench tool_compare
 ```
 
+## Clustering benchmark
+
+Each synthetic FASTA contains 10,000 sequences of 240 residues in 1,000
+labeled families. Measurements use the median of two sequential runs on
+Ubuntu 26.04.1 LTS and an Intel Core i7-12700 with one thread pinned to logical
+CPU 2. Wall time includes input parsing, tool-specific database preparation,
+clustering and output writing. Peak RSS comes from GNU `time`. All runs achieved
+pairwise precision and recall of 1.00 on these fixtures.
+
+| Dataset | Tool | Wall time (s) | Peak RSS (MiB) | Kira speedup |
+| --- | --- | ---: | ---: | ---: |
+| Protein | Kira 0.2.0 | 1.513 | 14.3 | **1.00×** |
+| Protein | MMseqs2 18-8cc5c+ds-1 | 1.498 | 404.7 | 0.99× |
+| Protein | CD-HIT 4.8.1 | 0.293 | 88.5 | 0.19× |
+| Nucleotide | Kira 0.2.0 | 1.280 | 13.6 | **1.00×** |
+| Nucleotide | MMseqs2 18-8cc5c+ds-1 | 0.466 | 31.0 | 0.36× |
+| Nucleotide | CD-HIT-EST 4.8.1 | 0.375 | 24.9 | 0.29× |
+| Nucleotide | VSEARCH 2.30.4 | 1.436 | 18.5 | 1.12× |
+
+Kira speedup is the row's wall time divided by Kira's wall time on the same
+dataset. Values above 1 mean Kira finished sooner. Kira used the least peak
+memory on both fixtures and completed the nucleotide fixture 1.12× as fast as
+VSEARCH. The runs used the benchmark's single-threaded settings with a 0.90
+identity threshold and 0.80 bidirectional coverage. Score and alignment
+definitions vary across tools.
+
+Reproduce with the external tools on `PATH` and an available CPU ID in place of 2.
+
+```bash
+python3 benches/generate_cluster_benchmark.py target/cluster-benchmark-input
+cargo build --locked --release
+
+for trial in 1 2; do
+  for dataset in protein nucleotide; do
+    KIRA_REQUIRE_EXTERNAL=1 taskset -c 2 cargo bench --locked --bench tool_compare -- \
+      "$dataset" "target/cluster-benchmark-input/$dataset.fasta" \
+      "target/cluster-benchmark-input/$dataset.tsv" target/cluster-benchmark-runs
+  done
+done
+```
+
 ## UniRef50 Trial
 
 UniRef50 is large. Use a release build, a fast local SSD, and enough free disk for the compressed FASTA plus the uncompressed DB/index artifacts.

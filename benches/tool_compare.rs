@@ -130,20 +130,15 @@ fn run_dataset(
     let db = work.join("db");
     let result = work.join("kira");
     let db_index = work.join("index");
-    check(
-        Command::new(&kira)
-            .arg("createdb")
-            .arg(input)
-            .arg(&db)
-            .args(["--dbtype", dataset.name()]),
-    )?;
     let mut clustering = Command::new(&kira);
     clustering
         .arg("easy-cluster")
-        .arg(&db)
+        .arg(input)
         .arg(&result)
         .arg(work.join("kira-tmp"))
         .args([
+            "--dbtype",
+            dataset.name(),
             "--cluster-format",
             "mmseqs",
             "--cascade-level",
@@ -159,6 +154,14 @@ fn run_dataset(
         ]);
     let measured = measure(clustering)?;
     let recall_at_2 = if let Some((queries, query_labels)) = evaluation {
+        check(
+            Command::new(&kira)
+                .arg("createdb")
+                .arg(input)
+                .arg(&db)
+                .args(["--dbtype", dataset.name()]),
+        )?;
+
         check(
             Command::new(&kira)
                 .arg("build-index")
