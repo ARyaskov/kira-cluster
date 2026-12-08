@@ -226,12 +226,14 @@ unsafe fn hmax_epi16(v: core::arch::x86_64::__m256i) -> i16 {
 }
 
 /// BLOSUM residue-class index for a byte (mirrors scoring::BLOSUM_INDEX order).
+#[cfg(target_arch = "x86_64")]
 fn byte_to_class(b: u8) -> usize {
     const ORDER: &[u8; 23] = b"ARNDCQEGHILKMFPSTWYVBZX";
     let up = b.to_ascii_uppercase();
     ORDER.iter().position(|&c| c == up).unwrap_or(22)
 }
 
+#[cfg(target_arch = "x86_64")]
 fn class_to_byte(class: usize) -> u8 {
     const ORDER: &[u8; 23] = b"ARNDCQEGHILKMFPSTWYVBZX";
     *ORDER.get(class).unwrap_or(&b'X')
@@ -239,7 +241,9 @@ fn class_to_byte(class: usize) -> u8 {
 
 #[cfg(test)]
 mod tests {
-    use super::{sw_score_avx2, sw_score_scalar};
+    #[cfg(target_arch = "x86_64")]
+    use super::sw_score_avx2;
+    use super::sw_score_scalar;
     use crate::alignment::gapped_scalar::smith_waterman_gotoh_scalar;
     use crate::alignment::scoring::ScoringParams;
 
